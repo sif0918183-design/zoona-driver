@@ -2333,91 +2333,77 @@ const FlutterBridge = {
 
 let currentFCMToken = null;
 
-async function syncFCMTokenWithPassenger(showMessages = false, force = false) {
-    if (!currentUser || !currentUser.id) {
-        return false;
-    }
+async function syncFCMTokenWithPassenger(showMessages = false, force = false, suppliedToken = null) {
+    if (!currentUser || !currentUser.id) return false;
 
+    const syncKey = `last_fcm_sync_timestamp_${currentUser.id}`;
     if (!force) {
-        const lastSync = localStorage.getItem('last_fcm_sync_timestamp');
+        const lastSync = localStorage.getItem(syncKey);
         const cooldown = 6 * 60 * 60 * 1000;
-        if (lastSync && (Date.now() - parseInt(lastSync) < cooldown)) {
-            console.log('[PWA] 🚀 Passenger FCM Token sync skipped (cooldown active).');
-            return true;
-        }
+        if (lastSync && (Date.now() - Number(lastSync) < cooldown)) return true;
     }
 
-    let token = await FlutterBridge.callHandler('getFCMToken');
-    if (!token) {
-        token = await FlutterBridge.callHandler('getStoredFCMToken');
-    }
-
-    if (!token) {
-        console.warn('[PWA] ⚠️ Failed to retrieve FCM token from Flutter');
+    let token = typeof suppliedToken === 'string' ? suppliedToken.trim() : '';
+    if (!token) token = await FlutterBridge.callHandler('getFCMToken');
+    if (!token) token = await FlutterBridge.callHandler('getStoredFCMToken');
+    if (typeof token !== 'string' || token.trim().length < 40 || token.trim().length > 4096 || token.trim() === 'false') {
+        console.warn('[PWA] Passenger FCM token is unavailable or invalid');
         return false;
     }
-
-    currentFCMToken = token;
+    token = token.trim();
 
     try {
-        await initSupabaseAdmin();
-        const dbClient = supabaseAdmin || tarhalDB;
-        const { error } = await dbClient
-            .from('customers')
-            .update({
-                fcm_token: token,
-                last_fcm_sync: new Date().toISOString()
-            })
-            .eq('id', currentUser.id);
-
-        if (error) {
-            console.error('[PWA] ❌ Failed to save passenger FCM token to DB:', error.message);
+        const sessionToken = localStorage.getItem('tarhal_session_token') ||
+            localStorage.getItem('session_token') || '';
+        if (!sessionToken) {
+            console.warn('[PWA] Passenger session token missing; FCM sync deferred');
             return false;
         }
 
-        localStorage.setItem('last_fcm_sync_timestamp', Date.now().toString());
-        console.log('[PWA] ✅ Passenger FCM Token synced and updated in DB successfully');
+        const response = await fetch('/api/travel-platform', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${sessionToken}`
+            },
+            body: JSON.stringify({ action: 'sync_passenger_fcm_token', token })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.success || !result.syncedAt) {
+            console.error('[PWA] Passenger FCM token sync rejected:', result.error || response.status);
+            return false;
+        }
 
+        currentFCMToken = token;
+        const syncedAt = Date.now().toString();
+        localStorage.setItem(syncKey, syncedAt);
+        localStorage.setItem('last_fcm_sync_timestamp', syncedAt);
         FlutterBridge.callHandler('tokenSyncComplete', {
             passengerId: currentUser.id,
             success: true
         });
-
+        console.log('[PWA] Passenger FCM token verified and saved');
         return true;
     } catch (error) {
-        console.error('[PWA] ❌ Error in syncFCMTokenWithPassenger:', error);
+        console.error('[PWA] Passenger FCM token sync failed:', error);
         return false;
     }
 }
 
 window.onNativeTokenChanged = async function(newToken) {
-    console.log('[PWA] 🔄 Native token changed from Flutter bridge');
-
+    console.log('[PWA] Native FCM token changed');
     if (!currentUser || !currentUser.id) {
-        console.log('[PWA] ⏳ No passenger logged in, saving pending_fcm_token');
-        localStorage.setItem('pending_fcm_token', newToken);
+        if (typeof newToken === 'string' && newToken.trim()) {
+            localStorage.setItem('pending_fcm_token', newToken.trim());
+        }
         return;
     }
 
-    currentFCMToken = newToken;
-
-    try {
-        await initSupabaseAdmin();
-        const dbClient = supabaseAdmin || tarhalDB;
-        const { error } = await dbClient
-            .from('customers')
-            .update({
-                fcm_token: newToken,
-                last_fcm_sync: new Date().toISOString()
-            })
-            .eq('id', currentUser.id);
-
-        if (!error) {
-            localStorage.setItem('last_fcm_sync_timestamp', Date.now().toString());
-            console.log('[PWA] ✅ Passenger FCM Token updated from native change');
-        }
-    } catch (e) {
-        console.error('[PWA] ❌ Error updating passenger FCM token on native change:', e);
+    const synced = await syncFCMTokenWithPassenger(false, true, newToken);
+    if (!synced && typeof newToken === 'string' && newToken.trim()) {
+        localStorage.setItem('pending_fcm_token', newToken.trim());
+    } else if (synced) {
+        localStorage.removeItem('pending_fcm_token');
     }
 };
 
@@ -3380,21 +3366,13 @@ async function checkAuth() {
         try {
             currentUser = JSON.parse(savedUser);
 
-            // Sync FCM Token
+            // Retry a token received before passenger login; clear it only after server confirmation.
             const pendingToken = localStorage.getItem('pending_fcm_token');
             if (pendingToken) {
-                try {
-                    await initSupabaseAdmin();
-                    const dbClient = supabaseAdmin || tarhalDB;
-                    await dbClient.from('customers').update({
-                        fcm_token: pendingToken,
-                        last_fcm_sync: new Date().toISOString()
-                    }).eq('id', currentUser.id);
-                    localStorage.removeItem('pending_fcm_token');
-                } catch(pe) { console.error('Error applying pending token:', pe); }
+                const pendingSynced = await syncFCMTokenWithPassenger(false, true, pendingToken);
+                if (pendingSynced) localStorage.removeItem('pending_fcm_token');
             }
-            syncFCMTokenWithPassenger();
-
+            await syncFCMTokenWithPassenger();
             // Check for active rides before showing home screen
             const hasActiveRide = await checkForActiveRide();
             if (hasActiveRide) return; // Stop initialization if redirecting
