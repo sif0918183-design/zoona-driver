@@ -85,8 +85,8 @@
     $('user-avatar').textContent=(name || (role==='driver'?'س':'ر')).trim().charAt(0) || '؟';
     if (role==='driver') $('current-balance').textContent=money(balance);
   }
-  function pricingFor(city, category) {
-    return config.pricing.find(x=>x.city_id===city && x.vehicle_category_id===category);
+  function pricingFor(category) {
+    return config.pricing.find(x=>x.vehicle_category_id===category);
   }
   async function loadConfig() {
     const data=await api('list_config');
@@ -97,7 +97,7 @@
   }
   function updateEstimate() {
     if (role!=='passenger') return;
-    const p=pricingFor($('city').value,$('category').value), days=Math.max(1,Math.floor(Number($('days').value)||1));
+    const p=pricingFor($('category').value), days=Math.max(1,Math.floor(Number($('days').value)||1));
     $('days').min='1'; $('days').max=String(p?.max_days||90);
     if(Number($('days').value)!==days)$('days').value=String(days);
     const timing='التأجير بالأيام الكاملة فقط — يبدأ اليوم الساعة 7:00 صباحاً وينتهي الساعة 5:00 مساءً.';
@@ -527,7 +527,7 @@
       e.preventDefault();
       const submit=$('submit-request');submit.disabled=true;
       try{
-        const cityId=$('city').value,categoryId=$('category').value,price=pricingFor(cityId,categoryId);
+        const cityId=$('city').value,categoryId=$('category').value,price=pricingFor(categoryId);
         if(!price)throw new Error('لا تتوفر خدمة التأجير لهذه المدينة وفئة السيارة حالياً.');
         const startDate=String($('start').value||'').trim();
         if(!/^\d{4}-\d{2}-\d{2}$/.test(startDate))throw new Error('حدد تاريخ بداية التأجير.');
