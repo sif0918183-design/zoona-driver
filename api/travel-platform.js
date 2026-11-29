@@ -432,6 +432,36 @@ export default async function handler(req, res) {
             }
         }
 
+        // Passenger-owned FCM token registration: verify the signed session and
+        // persist the token server-side without exposing a service-role key to the client.
+        if (action === 'sync_passenger_fcm_token') {
+            if (!session || session.role !== 'passenger' || !session.id) {
+                return res.status(403).json({ success: false, error: 'غير مصرح: تسجيل رمز الإشعارات متاح لحساب الراكب فقط' });
+            }
+
+            const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+            if (token.length < 40 || token.length > 4096 || token === 'false') {
+                return res.status(400).json({ success: false, error: 'رمز الإشعارات غير صالح' });
+            }
+
+            const { data: customer, error: tokenSyncError } = await supabase
+                .from('customers')
+                .update({ fcm_token: token, last_fcm_sync: new Date().toISOString() })
+                .eq('id', session.id)
+                .select('id, last_fcm_sync')
+                .maybeSingle();
+
+            if (tokenSyncError) {
+                console.error('[PASSENGER_FCM] Token registration failed:', tokenSyncError.message);
+                return res.status(500).json({ success: false, error: 'تعذر حفظ رمز إشعارات الراكب' });
+            }
+            if (!customer) {
+                return res.status(404).json({ success: false, error: 'حساب الراكب غير موجود' });
+            }
+
+            return res.status(200).json({ success: true, syncedAt: customer.last_fcm_sync });
+        }
+
         const settings = await getTravelSettings();
         const serverTime = getSudanServerTime();
 
