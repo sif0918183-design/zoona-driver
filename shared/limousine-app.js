@@ -185,7 +185,7 @@
     $('requests').innerHTML=requests.length?requests.map(r=>
       '<article class="card"><div class="line"><strong>طلب تأجير جديد</strong><span class="pill">'+esc(r.accepted_count)+' / 10 قبول</span></div>'+
       rentalDetails(r)+
-      '<p>عدد الركاب: '+r.passenger_count+' · '+esc(r.usage_purpose||'')+'</p><p class="muted">'+esc(r.notes||'')+'</p>'+
+      '<p>عدد الركاب: '+r.passenger_count+' · '+esc(r.usage_purpose||'')+'</p><p class="muted">'+esc(r.notes||'')+'</p>'+       '<p class="muted" style="background:#fff7ed;border:1px solid #fed7aa;color:#9a4b11;border-radius:10px;padding:10px;margin:10px 0">يرجى مراجعة ملاحظات الراكب وأي إضافات أو شروط خاصة قبل القبول. قبولك للطلب يعني موافقتك على مدة التأجير والشروط والإضافات المذكورة في الملاحظات.</p>'+
       '<button class="primary" data-accept="'+esc(r.id)+'">قبول مبدئي</button></article>').join(''):'<div class="empty">لا توجد طلبات تأجير مناسبة لسيارتك حالياً.</div>';
     $('requests').querySelectorAll('[data-accept]').forEach(btn=>btn.onclick=async()=>{
       try {
