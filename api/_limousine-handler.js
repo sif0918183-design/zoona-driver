@@ -145,7 +145,7 @@ export default async function handler(req, res) {
         db.from('limousine_cities').select('id,name_ar').order('name_ar'),
         db.from('system_settings').select('value').eq('key', 'instant_vehicle_prices').maybeSingle(),
         db.from('vehicle_categories').select('id,instant_vehicle_id,is_active').eq('is_active', true).not('instant_vehicle_id', 'is', null),
-        db.from('limousine_pricing').select('city_id,vehicle_category_id,daily_price,commission_rate,min_days,max_days').eq('is_active', true)
+        db.from('limousine_category_pricing').select('vehicle_category_id,daily_price,commission_rate,min_days,max_days').eq('is_active', true)
       ]);
       if (ce || se || ve || pe) throw ce || se || ve || pe;
       let instantVehicles = [];
@@ -598,7 +598,7 @@ export default async function handler(req, res) {
         const [{ data: requests, error: re }, { data: contracts, error: ce }, { data: pricing, error: pe }, { data: ledger, error: le }, { data: cancellationRequests, error: xe }] = await Promise.all([
           db.from('limousine_requests').select('*').order('created_at', { ascending: false }).limit(200),
           db.from('limousine_contracts').select('*').order('created_at', { ascending: false }),
-          db.from('limousine_pricing').select('*,limousine_cities(name_ar),vehicle_categories(name_ar)').order('created_at', { ascending: false }),
+          db.from('limousine_category_pricing').select('*,vehicle_categories(name_ar)').order('updated_at', { ascending: false }),
           db.from('limousine_ledger').select('entry_type,amount,created_at,contract_id').order('created_at', { ascending: false }).limit(500),
           db.from('limousine_cancellation_requests').select('*').order('created_at', { ascending: false }).limit(200)
         ]);
@@ -643,8 +643,10 @@ export default async function handler(req, res) {
       }
       if (action === 'admin_update_pricing') {
         const price = Number(b.dailyPrice), rate = Number(b.commissionRate);
-        if (!b.cityId || !b.categoryId || !Number.isFinite(price) || price <= 0 || !Number.isFinite(rate) || rate <= 0 || rate > 100) return fail(res, 400, 'بيانات السعر أو العمولة غير صالحة');
-        const { data, error } = await db.from('limousine_pricing').upsert({ city_id: b.cityId, vehicle_category_id: b.categoryId, daily_price: price, commission_rate: rate, min_days: 1, max_days: b.maxDays ? Number(b.maxDays) : null, is_active: b.isActive !== false, updated_at: new Date().toISOString() }, { onConflict: 'city_id,vehicle_category_id' }).select('*').single();
+        if (!b.categoryId || !Number.isFinite(price) || price <= 0 || !Number.isFinite(rate) || rate <= 0 || rate > 100) return fail(res, 400, 'بيانات السعر أو العمولة غير صالحة');
+        const maxDays = b.maxDays == null || b.maxDays === '' ? null : Number(b.maxDays);
+        if (maxDays !== null && (!Number.isInteger(maxDays) || maxDays < 1)) return fail(res, 400, 'أقصى مدة غير صالحة');
+        const { data, error } = await db.from('limousine_category_pricing').upsert({ vehicle_category_id: b.categoryId, daily_price: price, commission_rate: rate, min_days: 1, max_days: maxDays, is_active: b.isActive !== false, updated_at: new Date().toISOString() }, { onConflict: 'vehicle_category_id' }).select('*').single();
         if (error) throw error;
         return res.status(200).json({ success: true, pricing: data });
       }
