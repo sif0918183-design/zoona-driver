@@ -13,6 +13,11 @@ const db = process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
 
 const fail = (res, status, error) => res.status(status).json({ success: false, error });
 const adminSession = s => s?.role === 'admin' && s.id === 'tracka-admin';
+function isContractAccessible(contract) {
+  const allowed = ['booked','active','completion_requested','disputed'];
+  const end = contract?.scheduled_end_at ? new Date(contract.scheduled_end_at).getTime() : NaN;
+  return allowed.includes(contract?.status) && !contract?.actual_ended_at && Number.isFinite(end) && end > Date.now();
+}
 
 function vehicleRank(value) {
   const v = String(value || '').toLowerCase();
@@ -379,13 +384,13 @@ export default async function handler(req, res) {
 
     if (action === 'get_contract_contact') {
       if (!['passenger','driver'].includes(session?.role)) return fail(res, 403, 'غير مصرح');
-      const { data: contract, error: contractError } = await db.from('limousine_contracts').select('id,passenger_id,driver_id,status')
+      const { data: contract, error: contractError } = await db.from('limousine_contracts').select('id,passenger_id,driver_id,status,scheduled_end_at,actual_ended_at')
         .eq('id', b.contractId).maybeSingle();
       if (contractError || !contract) throw contractError || new Error('contract_not_found');
       const owns = session.role === 'passenger' ? contract.passenger_id === id : contract.driver_id === id;
       if (!owns) return fail(res, 403, 'لا تملك صلاحية الوصول إلى بيانات هذا العقد');
-      if (!['booked','active','completion_requested','awaiting_settlement','settled','disputed'].includes(contract.status)) {
-        return fail(res, 403, 'بيانات التواصل محجوبة حتى نجاح تأمين العمولة.');
+      if (!isContractAccessible(contract)) {
+        return fail(res, 403, 'انتهت مدة العقد أو أُلغي؛ بيانات التواصل غير متاحة.');
       }
       if (session.role === 'passenger') {
         const { data, error } = await db.from('drivers').select('full_name,whatsapp_number,phone,car_model,car_type,car_color,car_plate_number,car_plate,plate_number')
@@ -504,8 +509,8 @@ export default async function handler(req, res) {
       if(contractError||!contract)throw contractError||new Error('contract_not_found');
       const owns=isAdmin||(session.role==='passenger'?contract.passenger_id===id:session.role==='driver'?contract.driver_id===id:false);
       if(!owns)return fail(res,403,'لا تملك صلاحية الوصول إلى هذا العقد');
-      if(!isAdmin&&(Number(contract.commission_held||0)<=0||!['booked','active','completion_requested','awaiting_settlement','settled','disputed'].includes(contract.status)))
-        return fail(res,403,'لا يمكن إصدار العقد قبل نجاح تأمين العمولة.');
+      if(!isAdmin&&(Number(contract.commission_held||0)<=0||!isContractAccessible(contract)))
+        return fail(res,403,'انتهت مدة العقد أو أُلغي؛ معاينة العقد غير متاحة.');
       const [{data:request,error:requestError},{data:driver,error:driverError},{data:passenger,error:passengerError}]=await Promise.all([
         db.from('limousine_requests').select('city_id,pickup_area,requested_category_id,passenger_count,usage_purpose,notes').eq('id',contract.request_id).maybeSingle(),
         db.from('drivers').select('full_name,phone,whatsapp_number,car_model,car_type,car_color,car_plate_number,car_plate,plate_number').eq('id',contract.driver_id).maybeSingle(),
@@ -552,6 +557,12 @@ export default async function handler(req, res) {
       if (chatError || !chat) throw chatError || new Error('المحادثة غير موجودة');
       const owns = session.role === 'passenger' ? chat.passenger_id === id : chat.driver_id === id;
       if (!owns) return fail(res, 403, 'لا تملك صلاحية الوصول إلى هذه المحادثة أو العقد');
+      const { data: contract, error: contractError } = await db.from('limousine_contracts').select('*').eq('id', chat.contract_id).maybeSingle();
+      if (contractError || !contract) throw contractError || new Error('العقد غير موجود');
+      if (contract.passenger_id !== chat.passenger_id || contract.driver_id !== chat.driver_id || contract.request_id !== chat.request_id)
+        return fail(res, 403, 'بيانات المحادثة لا تطابق العقد');
+      if ((action === 'list_messages' || action === 'send_message') && !isContractAccessible(contract))
+        return fail(res, 403, 'انتهت مدة العقد أو أُلغي؛ لا يمكن فتح المحادثة أو إرسال رسائل.');
 
       if (action === 'list_messages') {
         const { data, error } = await db.from('limousine_chat_messages').select('*').eq('chat_id', chat.id).order('created_at').limit(200);
@@ -568,8 +579,7 @@ export default async function handler(req, res) {
         await db.from('limousine_notifications').insert({ request_id: chat.request_id, contract_id: chat.contract_id, recipient_id: otherId, recipient_type: otherType, event_code: 'LIMO_NEW_MESSAGE', title: 'رسالة جديدة', body: 'لديك رسالة جديدة في محادثة التأجير', payload: { chat_id: chat.id } });
         return res.status(200).json({ success: true, message: data });
       }
-      const { data: contract, error: contractError } = await db.from('limousine_contracts').select('*').eq('id', b.contractId).maybeSingle();
-      if (contractError || !contract) throw contractError || new Error('العقد غير موجود');
+      if (contract.id !== b.contractId) return fail(res, 403, 'العقد غير مطابق للمحادثة');
       if (action === 'request_end') {
         const { data, error } = await db.rpc('limousine_request_end', { p_contract_id: b.contractId, p_user_id: id, p_user_role: session.role });
         if (error) throw error;
