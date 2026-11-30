@@ -19,6 +19,11 @@
   let fundingRetryProcessing = false;
   const fundingRetrySlots = new Set();
   const money = n => Math.round(Number(n || 0)).toLocaleString('en-US') + ' ج.س';
+  function isContractAccessible(c) {
+    const allowed=['booked','active','completion_requested','disputed'];
+    const end=c?.scheduled_end_at?new Date(c.scheduled_end_at).getTime():NaN;
+    return allowed.includes(c?.status) && !c?.actual_ended_at && Number.isFinite(end) && end>Date.now();
+  }
   const date = d => { if (!d) return '—'; const value=new Date(d); if (!Number.isFinite(value.getTime())) return '—'; const day=new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'short',year:'numeric'}).format(value); const parts=new Intl.DateTimeFormat('en-US',{hour:'numeric',minute:'2-digit',hour12:true}).formatToParts(value); const hour=parts.find(x=>x.type==='hour')?.value||''; const minute=parts.find(x=>x.type==='minute')?.value||'00'; const period=parts.find(x=>x.type==='dayPeriod')?.value==='AM'?'ص':'م'; return day+' — الساعة '+hour+':'+minute+' '+period; };
   const statusNames = {
     open:'بانتظار قبول السائقين', awaiting_driver_selection:'بانتظار اختيار سائق',
@@ -229,7 +234,7 @@
     const d=await api('list_contracts',{driverId:user.id,passengerId:user.id});
     contracts=d.contracts||[];
     $('contracts').innerHTML=contracts.length?contracts.map(c=>{
-      const canView=role==='passenger'?c.contract_available===true:Number(c.commission_held||0)>0 && ['booked','active','completion_requested','awaiting_settlement','settled','disputed'].includes(c.status);
+      const canView=isContractAccessible(c) && (role==='passenger'?c.contract_available===true:Number(c.commission_held||0)>0);
       const cx=c.cancellation_request;
       const canRequestCancellation=['booked','active'].includes(c.status)&&(!cx||['rejected'].includes(cx.status));
       const cancellationMarkup=cx?.status==='pending_counterparty'
@@ -240,8 +245,8 @@
       return '<article class="card"><div class="line"><strong>عقد تأجير</strong><span class="pill">'+esc(statusNames[c.status]||c.status)+'</span></div>'+
       '<p><b>المدينة:</b> '+esc(c.city_name||'—')+'</p><p><b>موقع الاستلام:</b> '+esc(c.pickup_area||'—')+'</p><p><b>بداية العقد:</b> '+date(c.start_at)+'</p>'+
       '<p><b>رقم العقد:</b> '+esc(c.contract_number||String(c.id).slice(0,8))+'</p><p><b>المدة:</b> '+Number(c.duration_days||0)+' يوم</p><p><b>نهاية العقد:</b> '+date(c.scheduled_end_at)+'</p>'+
-      (canView?'<button class="primary" data-contract-document="'+esc(c.id)+'">عرض العقد الكامل</button>':'<p class="muted">'+(role==='passenger'?'سيظهر العقد بعد اكتمال إجراءات التعاقد.':'سيظهر العقد الكامل بعد تأمين العمولة وبدء العقد.')+'</p>')+
-      (['booked','active','completion_requested','awaiting_settlement','settled','disputed'].includes(c.status)?'<button class="small" data-contact="'+esc(c.id)+'">عرض بيانات التواصل</button><div id="contact-'+esc(c.id)+'" class="muted" hidden></div>':'')+
+      (canView?'<button class="primary" data-contract-document="'+esc(c.id)+'">عرض العقد الكامل</button>':'<p class="muted">'+(isContractAccessible(c)?(role==='passenger'?'سيظهر العقد بعد اكتمال إجراءات التعاقد.':'سيظهر العقد الكامل بعد تأمين العمولة وبدء العقد.'):'انتهت مدة العقد أو أُلغي؛ معاينة العقد وبيانات التواصل غير متاحتين.')+'</p>')+
+      (isContractAccessible(c)?'<button class="small" data-contact="'+esc(c.id)+'">عرض بيانات التواصل</button><div id="contact-'+esc(c.id)+'" class="muted" hidden></div>':'')+
       (c.status==='active'?'<button class="secondary" data-end="'+esc(c.id)+'">طلب إنهاء الخدمة</button>':'')+
       (['active','completion_requested','awaiting_settlement'].includes(c.status)?'<button class="small" data-dispute="'+esc(c.id)+'">رفع نزاع للإدارة</button>':'')+
       (c.status==='completion_requested' && c.end_requested_by!==role?'<button class="secondary" data-confirm-end="'+esc(c.id)+'">نعم، انتهت الخدمة</button><button class="small" data-reject-end="'+esc(c.id)+'">لا، لم تنتهِ الخدمة</button>':c.status==='completion_requested'?'<p class="muted">طلب الإنهاء بانتظار تأكيد الطرف الآخر.</p>':'')+
@@ -303,15 +308,17 @@
   async function loadChats() {
     const d=await api('list_contracts',{driverId:user.id,passengerId:user.id});
     const items=d.contracts||[];
-    $('chats').innerHTML=items.length?items.map(c=>
-      '<article class="card"><div class="line"><strong>محادثة عقد التأجير</strong><span class="pill">'+esc(statusNames[c.status]||c.status)+'</span></div>'+
+    $('chats').innerHTML=items.length?items.map(c=>{
+      const canChat=isContractAccessible(c);
+      return '<article class="card"><div class="line"><strong>محادثة عقد التأجير</strong><span class="pill">'+esc(statusNames[c.status]||c.status)+'</span></div>'+
       '<p><b>المدينة:</b> '+esc(c.city_name||c.pickup_area||'—')+' · <b>المدة:</b> '+Number(c.duration_days||0)+' يوم</p><p>'+date(c.start_at)+' — '+date(c.scheduled_end_at)+'</p>'+
-      '<button class="small" data-open-chat="'+esc(c.id)+'">فتح المحادثة</button>'+
-      '<div class="chat" id="chat-'+esc(c.id)+'" hidden><div class="messages" id="messages-'+esc(c.id)+'"></div><div class="line"><input id="msg-'+esc(c.id)+'" placeholder="اكتب رسالتك"><button class="small" data-send-chat="'+esc(c.id)+'">إرسال</button></div></div></article>'
-    ).join(''):'<div class="empty">لا توجد محادثات حتى الآن.</div>';
+      (canChat?'<button class="small" data-open-chat="'+esc(c.id)+'">فتح المحادثة</button>'+
+      '<div class="chat" id="chat-'+esc(c.id)+'" hidden><div class="messages" id="messages-'+esc(c.id)+'"></div><div class="line"><input id="msg-'+esc(c.id)+'" placeholder="اكتب رسالتك"><button class="small" data-send-chat="'+esc(c.id)+'">إرسال</button></div></div>':
+      '<p class="muted">انتهت مدة العقد أو أُلغي أو انسحب السائق؛ لا يمكن فتح محادثة جديدة أو إرسال رسائل لهذا العقد.</p>')+'</article>';
+    }).join(''):'<div class="empty">لا توجد محادثات حتى الآن.</div>';
     $('chats').querySelectorAll('[data-open-chat]').forEach(btn=>btn.onclick=async()=>{
       const c=btn.dataset.openChat,box=$('chat-'+c);box.hidden=!box.hidden;
-      if(!box.hidden) await loadMessages(c);
+      if(!box.hidden)try{await loadMessages(c);}catch(e){box.hidden=true;notice(e.message,true);}
     });
     $('chats').querySelectorAll('[data-send-chat]').forEach(btn=>btn.onclick=async()=>{
       const c=btn.dataset.sendChat,field=$('msg-'+c);
