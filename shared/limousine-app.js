@@ -254,9 +254,14 @@
       cancellationMarkup+
       (canRequestCancellation?'<button class="secondary" data-request-cancel="'+esc(c.id)+'">طلب إلغاء العقد</button>':'')+'</article>';
     }).join(''):'<div class="empty">لا توجد عقود حتى الآن.</div>';
-    $('contracts').querySelectorAll('[data-contract-document]').forEach(btn=>btn.onclick=()=>showContractDocument(btn.dataset.contractDocument));
+    $('contracts').querySelectorAll('[data-contract-document]').forEach(btn=>btn.onclick=()=>{
+      const c=contracts.find(x=>x.id===btn.dataset.contractDocument);
+      if(!isContractAccessible(c)){notice('انتهت مدة العقد أو أُلغي؛ معاينة العقد غير متاحة.',true);return;}
+      showContractDocument(btn.dataset.contractDocument);
+    });
     $('contracts').querySelectorAll('[data-contact]').forEach(btn=>btn.onclick=async()=>{
       const c=btn.dataset.contact,box=$('contact-'+c);if(!box.hidden){box.hidden=true;return;}
+      if(!isContractAccessible(contracts.find(x=>x.id===c))){notice('انتهت مدة العقد أو أُلغي؛ بيانات التواصل غير متاحة.',true);box.hidden=true;return;}
       try{const d=await api('get_contract_contact',{contractId:c}),x=d.contact||{};
         const phones=role==='passenger'?[['الهاتف',x.phone],['واتساب',x.whatsapp_number]]:[['الهاتف',x.phone],['رقم إضافي',x.phone2]];
         box.innerHTML='<p><b>'+esc(x.full_name||'')+'</b></p>'+phones.filter(v=>v[1]).map(v=>'<p><b>'+v[0]+':</b> '+esc(v[1])+'</p>').join('')+
@@ -308,6 +313,7 @@
   async function loadChats() {
     const d=await api('list_contracts',{driverId:user.id,passengerId:user.id});
     const items=d.contracts||[];
+    contracts=items;
     $('chats').innerHTML=items.length?items.map(c=>{
       const canChat=isContractAccessible(c);
       return '<article class="card"><div class="line"><strong>محادثة عقد التأجير</strong><span class="pill">'+esc(statusNames[c.status]||c.status)+'</span></div>'+
@@ -317,17 +323,20 @@
       '<p class="muted">انتهت مدة العقد أو أُلغي أو انسحب السائق؛ لا يمكن فتح محادثة جديدة أو إرسال رسائل لهذا العقد.</p>')+'</article>';
     }).join(''):'<div class="empty">لا توجد محادثات حتى الآن.</div>';
     $('chats').querySelectorAll('[data-open-chat]').forEach(btn=>btn.onclick=async()=>{
-      const c=btn.dataset.openChat,box=$('chat-'+c);box.hidden=!box.hidden;
+      const c=btn.dataset.openChat,box=$('chat-'+c);
+      if(!isContractAccessible(contracts.find(x=>x.id===c))){notice('انتهت مدة العقد أو أُلغي؛ لا يمكن فتح المحادثة.',true);await loadChats();return;}
+      box.hidden=!box.hidden;
       if(!box.hidden)try{await loadMessages(c);}catch(e){box.hidden=true;notice(e.message,true);}
     });
     $('chats').querySelectorAll('[data-send-chat]').forEach(btn=>btn.onclick=async()=>{
       const c=btn.dataset.sendChat,field=$('msg-'+c);
-      try{await api('send_message',{contractId:c,message:field.value});field.value='';await loadMessages(c);}
+      try{if(!isContractAccessible(contracts.find(x=>x.id===c)))throw new Error('انتهت مدة العقد أو أُلغي؛ لا يمكن إرسال رسائل.');await api('send_message',{contractId:c,message:field.value});field.value='';await loadMessages(c);}
       catch(e){notice(e.message,true);}
     });
   }
 
   async function loadMessages(contractId) {
+    if(!isContractAccessible(contracts.find(x=>x.id===contractId)))throw new Error('انتهت مدة العقد أو أُلغي؛ لا يمكن فتح المحادثة.');
     const d=await api('list_messages',{contractId});
     const target=$('messages-'+contractId);
     if(target) target.innerHTML=(d.messages||[]).map(m=>'<div class="message '+(m.sender_type===role?'mine':'')+'">'+esc(m.message)+'<small>'+date(m.created_at)+'</small></div>').join('');
