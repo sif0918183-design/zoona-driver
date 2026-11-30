@@ -245,7 +245,7 @@
       return '<article class="card"><div class="line"><strong>عقد تأجير</strong><span class="pill">'+esc(statusNames[c.status]||c.status)+'</span></div>'+
       '<p><b>المدينة:</b> '+esc(c.city_name||'—')+'</p><p><b>موقع الاستلام:</b> '+esc(c.pickup_area||'—')+'</p><p><b>بداية العقد:</b> '+date(c.start_at)+'</p>'+
       '<p><b>رقم العقد:</b> '+esc(c.contract_number||String(c.id).slice(0,8))+'</p><p><b>المدة:</b> '+Number(c.duration_days||0)+' يوم</p><p><b>نهاية العقد:</b> '+date(c.scheduled_end_at)+'</p>'+
-      (canView?'<button class="primary" data-contract-document="'+esc(c.id)+'">عرض العقد الكامل</button>':'<p class="muted">'+(isContractAccessible(c)?(role==='passenger'?'سيظهر العقد بعد اكتمال إجراءات التعاقد.':'سيظهر العقد الكامل بعد تأمين العمولة وبدء العقد.'):'انتهت مدة العقد أو أُلغي؛ معاينة العقد وبيانات التواصل غير متاحتين.')+'</p>')+
+      (canView?'<button class="primary" data-contract-document="'+esc(c.id)+'">عرض العقد الكامل</button>':'<p class="muted">'+(isContractAccessible(c)?(role==='passenger'?'سيظهر العقد بعد اكتمال إجراءات التعاقد.':'سيظهر العقد الكامل بعد تأمين العمولة وبدء العقد.'):'')+'</p>')+
       (isContractAccessible(c)?'<button class="small" data-contact="'+esc(c.id)+'">عرض بيانات التواصل</button><div id="contact-'+esc(c.id)+'" class="muted" hidden></div>':'')+
       (c.status==='active'?'<button class="secondary" data-end="'+esc(c.id)+'">طلب إنهاء الخدمة</button>':'')+
       (['active','completion_requested','awaiting_settlement'].includes(c.status)?'<button class="small" data-dispute="'+esc(c.id)+'">رفع نزاع للإدارة</button>':'')+
