@@ -397,7 +397,7 @@
     $('limo-active-remaining').textContent=c.days_remaining+' يوم';
     if($('limo-active-daily'))$('limo-active-daily').textContent=money(c.daily_price);
     if($('limo-active-total'))$('limo-active-total').textContent=money(c.total);
-    $('limo-active-view').onclick=()=>showContractDocument(c.id);
+    $('limo-active-view').onclick=()=>{if(!isContractAccessible(c)){notice('انتهت مدة العقد؛ معاينة العقد غير متاحة.',true);return;}showContractDocument(c.id);};
     const seenKey='limo_active_contract_notice_'+c.id;
     if(!sessionStorage.getItem(seenKey)){
       sessionStorage.setItem(seenKey,'1');
