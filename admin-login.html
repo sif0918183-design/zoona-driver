@@ -1072,8 +1072,10 @@
         }
 
         function escapeAdminHtml(value) {
-            return String(value ?? '').replace(/[&<>\"']/g, character => {
-                const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' };
+            return String(value ?? '').replace(/[&<>"']/g, character => {
+                const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;' };
+                entities[String.fromCharCode(34)] = '&quot;';
+                entities[String.fromCharCode(39)] = '&#39;';
                 return entities[character];
             });
         }
