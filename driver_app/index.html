@@ -841,6 +841,10 @@
                 </div>
 
                 <div class="form-group">
+                    <label class="form-label" for="register-residence-city">مدينة الإقامة *</label>
+                    <input type="text" id="register-residence-city" class="form-input" placeholder="مثال: مدني" required maxlength="100">
+                </div>
+                <div class="form-group">
                     <label class="form-label" for="register-whatsapp">رقم الواتساب *</label>
                     <input type="tel" id="register-whatsapp" class="form-input"
                            placeholder="مثال: 0912300000 أو 0123111000" required maxlength="10"
@@ -2101,6 +2105,7 @@
         const fullName = document.getElementById('register-fullname').value.trim();
         const whatsappNumber = document.getElementById('register-whatsapp').value.trim();
         const phone = document.getElementById('register-phone').value.trim();
+        const residenceCity = document.getElementById('register-residence-city').value.trim();
         const password = document.getElementById('register-password').value;
         const carModel = document.getElementById('register-carmodel').value.trim();
         const plateNumber = document.getElementById('register-platenumber').value.trim();
@@ -2111,7 +2116,7 @@
         const car_photo_url = localStorage.getItem('driver_car_photo_url');
         const plate_photo_url = localStorage.getItem('driver_plate_photo_url');
 
-        if (!fullName || !whatsappNumber || !phone || !password || !carModel || !plateNumber || !carColor) {
+        if (!fullName || !whatsappNumber || !phone || !residenceCity || !password || !carModel || !plateNumber || !carColor) {
             showNotification('الرجاء إكمال جميع الحقول الإلزامية', 'error');
             return;
         }
@@ -2164,6 +2169,7 @@
                     fullName,
                     whatsappNumber,
                     phone,
+                    residenceCity,
                     password,
                     carModel,
                     plateNumber,
