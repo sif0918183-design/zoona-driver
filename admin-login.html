@@ -1071,6 +1071,13 @@
             }
         }
 
+        function escapeAdminHtml(value) {
+            return String(value ?? '').replace(/[&<>\"']/g, character => {
+                const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' };
+                return entities[character];
+            });
+        }
+
         function renderRegistrationCityStats(elementId, items) {
             const container = document.getElementById(elementId);
             if (!container) return;
@@ -1144,7 +1151,7 @@
                             <div class="user-phone">${customer.phone}</div>
                             <div class="user-details">
                                 ${customer.phone2 ? `رقم إضافي: ${customer.phone2} • ` : ''}
-                                مدينة الإقامة: ${customer.residence_city || 'غير محددة'}<br>
+                                مدينة الإقامة: ${escapeAdminHtml(customer.residence_city || 'غير محددة')}<br>
                                 مسجل في: ${formatGregorianDate(customer.created_at)}
                             </div>
                         </div>
@@ -1228,7 +1235,7 @@
                             <div class="user-details">
                                 ${driver.car_model} • ${getVehicleTypeName(driver.car_type)} • ${driver.car_plate}
                                 <br>
-                                مدينة الإقامة: ${driver.residence_city || 'غير محددة'}<br>
+                                مدينة الإقامة: ${escapeAdminHtml(driver.residence_city || 'غير محددة')}<br>
                                 الرصيد: <strong>${(driver.balance || 0).toLocaleString('en-US')} SDG</strong>
                                 • مسجل في: ${formatGregorianDate(driver.created_at)}
                             </div>
@@ -1377,7 +1384,7 @@
                 card.innerHTML = `
                     <h3 style="color: var(--primary); font-size: 18px; margin-bottom: 15px; border-bottom: 2px solid var(--gray-light); padding-bottom: 8px; direction: rtl; text-align: right;">
                         طلب تفعيل السائق: <span id="display-name-${driver.id}">${driver.full_name}</span>
-                        <div style="font-size:13px;font-weight:600;margin-top:5px;">مدينة الإقامة: ${driver.residence_city || 'غير محددة'}</div>
+                        <div style="font-size:13px;font-weight:600;margin-top:5px;">مدينة الإقامة: ${escapeAdminHtml(driver.residence_city || 'غير محددة')}</div>
                     </h3>
 
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 20px; direction: rtl; text-align: right;">
