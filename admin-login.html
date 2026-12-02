@@ -1377,6 +1377,7 @@
                 card.innerHTML = `
                     <h3 style="color: var(--primary); font-size: 18px; margin-bottom: 15px; border-bottom: 2px solid var(--gray-light); padding-bottom: 8px; direction: rtl; text-align: right;">
                         طلب تفعيل السائق: <span id="display-name-${driver.id}">${driver.full_name}</span>
+                        <div style="font-size:13px;font-weight:600;margin-top:5px;">مدينة الإقامة: ${driver.residence_city || 'غير محددة'}</div>
                     </h3>
 
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 20px; direction: rtl; text-align: right;">
