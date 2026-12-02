@@ -608,6 +608,17 @@
                     </div>
                 </div>
 
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:0 0 18px;">
+                    <div class="stat-card" style="text-align:right;">
+                        <div class="stat-label" style="margin-bottom:10px;">العملاء المسجلون حسب المدينة</div>
+                        <div id="customer-city-stats" style="font-size:14px;line-height:1.9;">جاري تحميل الإحصاءات...</div>
+                    </div>
+                    <div class="stat-card" style="text-align:right;">
+                        <div class="stat-label" style="margin-bottom:10px;">السائقون المسجلون حسب المدينة</div>
+                        <div id="driver-city-stats" style="font-size:14px;line-height:1.9;">جاري تحميل الإحصاءات...</div>
+                    </div>
+                </div>
+
                 <!-- Tabs -->
                 <div class="tabs">
                     <div class="tab active" onclick="switchTab('customers')">العملاء</div>
@@ -1030,6 +1041,8 @@
                 document.getElementById('total-drivers').textContent = res.stats.drivers;
                 document.getElementById('active-rides').textContent = res.stats.activeRides;
                 document.getElementById('total-earnings').textContent = res.stats.earnings.toLocaleString('en-US');
+                renderRegistrationCityStats('customer-city-stats', res.cityStats?.customers || []);
+                renderRegistrationCityStats('driver-city-stats', res.cityStats?.drivers || []);
                 document.getElementById('admin-whatsapp').value = res.adminWhatsapp;
 
                 // Load all data
@@ -1050,10 +1063,34 @@
                 document.getElementById('total-drivers').textContent = res.stats.drivers;
                 document.getElementById('active-rides').textContent = res.stats.activeRides;
                 document.getElementById('total-earnings').textContent = res.stats.earnings.toLocaleString('en-US');
+                renderRegistrationCityStats('customer-city-stats', res.cityStats?.customers || []);
+                renderRegistrationCityStats('driver-city-stats', res.cityStats?.drivers || []);
                 document.getElementById('admin-whatsapp').value = res.adminWhatsapp;
             } catch (error) {
                 console.error('Error loading stats:', error);
             }
+        }
+
+        function renderRegistrationCityStats(elementId, items) {
+            const container = document.getElementById(elementId);
+            if (!container) return;
+            container.replaceChildren();
+            if (!items.length) {
+                container.textContent = 'لا توجد بيانات مدينة مسجلة بعد';
+                return;
+            }
+            items.forEach(item => {
+                const row = document.createElement('div');
+                row.style.display = 'flex';
+                row.style.justifyContent = 'space-between';
+                row.style.gap = '12px';
+                const city = document.createElement('span');
+                city.textContent = item.city;
+                const count = document.createElement('strong');
+                count.textContent = Number(item.count || 0).toLocaleString('en-US');
+                row.append(city, count);
+                container.appendChild(row);
+            });
         }
 
         async function loadCustomers() {
@@ -1107,6 +1144,7 @@
                             <div class="user-phone">${customer.phone}</div>
                             <div class="user-details">
                                 ${customer.phone2 ? `رقم إضافي: ${customer.phone2} • ` : ''}
+                                مدينة الإقامة: ${customer.residence_city || 'غير محددة'}<br>
                                 مسجل في: ${formatGregorianDate(customer.created_at)}
                             </div>
                         </div>
@@ -1190,6 +1228,7 @@
                             <div class="user-details">
                                 ${driver.car_model} • ${getVehicleTypeName(driver.car_type)} • ${driver.car_plate}
                                 <br>
+                                مدينة الإقامة: ${driver.residence_city || 'غير محددة'}<br>
                                 الرصيد: <strong>${(driver.balance || 0).toLocaleString('en-US')} SDG</strong>
                                 • مسجل في: ${formatGregorianDate(driver.created_at)}
                             </div>
@@ -1927,7 +1966,8 @@
             const filteredCustomers = allCustomers.filter(customer =>
                 customer.full_name.toLowerCase().includes(searchTerm) ||
                 customer.phone.includes(searchTerm) ||
-                (customer.phone2 && customer.phone2.includes(searchTerm))
+                (customer.phone2 && customer.phone2.includes(searchTerm)) ||
+                (customer.residence_city && customer.residence_city.toLowerCase().includes(searchTerm))
             );
 
             renderCustomers(filteredCustomers);
@@ -1944,6 +1984,7 @@
             const filteredDrivers = allDrivers.filter(driver =>
                 driver.full_name.toLowerCase().includes(searchTerm) ||
                 driver.whatsapp_number.includes(searchTerm) ||
+                (driver.residence_city && driver.residence_city.toLowerCase().includes(searchTerm)) ||
                 driver.car_plate.toLowerCase().includes(searchTerm) ||
                 (driver.car_model && driver.car_model.toLowerCase().includes(searchTerm))
             );
