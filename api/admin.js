@@ -198,8 +198,9 @@ export default async function handler(req, res) {
                 while (true) {
                     const { data, error } = await supabase
                         .from(table)
-                        .select('residence_city')
+                        .select('id, residence_city')
                         .not('residence_city', 'is', null)
+                        .order('id', { ascending: true })
                         .range(offset, offset + pageSize - 1);
                     if (error) throw error;
                     const rows = data || [];
