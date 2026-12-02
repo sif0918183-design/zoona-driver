@@ -72,7 +72,7 @@ export default async function handler(req, res) {
             return res.status(500).json({ success: false, error: 'تكوين الخادم (Supabase Configuration) غير مكتمل' });
         }
 
-        const { action, role, phone, password, fullName, phone2, turnstileToken, customerId, googleId, googleEmail, google_id, google_email } = req.body;
+        const { action, role, phone, password, fullName, phone2, residenceCity, turnstileToken, customerId, googleId, googleEmail, google_id, google_email } = req.body;
 
         if (!action) {
             console.warn('[Auth API] Rejected request: missing action parameter', req.body);
@@ -82,7 +82,7 @@ export default async function handler(req, res) {
         // --- REGISTER PASSENGER / DRIVER ---
         if (action === 'register') {
             if (role === 'passenger') {
-                if (!fullName || !phone || !password || !phone2) {
+                if (!fullName || !phone || !password || !phone2 || !residenceCity || !residenceCity.trim()) {
                     return res.status(400).json({ success: false, error: 'الرجاء إكمال جميع الحقول الإلزامية' });
                 }
 
@@ -90,6 +90,7 @@ export default async function handler(req, res) {
                 const sanitizedPhone = phone.trim();
                 const sanitizedFullName = fullName.trim();
                 const sanitizedPhone2 = phone2.trim();
+                const sanitizedResidenceCity = residenceCity.trim();
 
                 // Validate Full Name is exactly 4 Arabic names
                 const cleanName = sanitizedFullName.replace(/\s+/g, ' ');
@@ -140,6 +141,7 @@ export default async function handler(req, res) {
                         full_name: sanitizedFullName,
                         phone: sanitizedPhone,
                         phone2: sanitizedPhone2,
+                        residence_city: sanitizedResidenceCity,
                         password: passwordHash,
                         is_verified: true,
                         created_at: new Date().toISOString()
@@ -183,7 +185,7 @@ export default async function handler(req, res) {
                     turnstileToken
                 } = req.body;
 
-                if (!fullName || !whatsappNumber || !phone || !password || !carModel || !plateNumber || !carColor ||
+                if (!fullName || !whatsappNumber || !phone || !password || !residenceCity || !residenceCity.trim() || !carModel || !plateNumber || !carColor ||
                     !license_image_url || !vehicle_registration_url || !car_photo_url || !plate_photo_url) {
                     return res.status(400).json({ success: false, error: 'الرجاء إكمال جميع الحقول الإلزامية ورفع جميع الصور' });
                 }
@@ -191,6 +193,7 @@ export default async function handler(req, res) {
                 const sanitizedFullName = fullName.trim();
                 const sanitizedWhatsapp = whatsappNumber.trim();
                 const sanitizedPhone = phone.trim();
+                const sanitizedResidenceCity = residenceCity.trim();
                 const sanitizedCarModel = carModel.trim();
                 const sanitizedPlateNumber = plateNumber.trim();
                 const sanitizedCarColor = carColor.trim();
@@ -255,6 +258,7 @@ export default async function handler(req, res) {
                         full_name: sanitizedFullName,
                         whatsapp_number: sanitizedWhatsapp,
                         phone: sanitizedPhone,
+                        residence_city: sanitizedResidenceCity,
                         password: passwordHash,
                         car_model: sanitizedCarModel,
                         plate_number: sanitizedPlateNumber,

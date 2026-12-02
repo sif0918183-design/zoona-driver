@@ -191,6 +191,38 @@ export default async function handler(req, res) {
                 .from('drivers')
                 .select('*', { count: 'exact', head: true });
 
+            async function countRegistrationsByCity(table) {
+                const counts = new Map();
+                let offset = 0;
+                const pageSize = 1000;
+                while (true) {
+                    const { data, error } = await supabase
+                        .from(table)
+                        .select('id, residence_city')
+                        .not('residence_city', 'is', null)
+                        .order('id', { ascending: true })
+                        .range(offset, offset + pageSize - 1);
+                    if (error) throw error;
+                    const rows = data || [];
+                    for (const row of rows) {
+                        const city = String(row.residence_city || '').trim();
+                        if (!city) continue;
+                        const key = city.toLocaleLowerCase();
+                        const current = counts.get(key) || { city, count: 0 };
+                        current.count += 1;
+                        counts.set(key, current);
+                    }
+                    if (rows.length < pageSize) break;
+                    offset += pageSize;
+                }
+                return Array.from(counts.values()).sort((x, y) => y.count - x.count || x.city.localeCompare(y.city, 'ar'));
+            }
+
+            const [customerCityStats, driverCityStats] = await Promise.all([
+                countRegistrationsByCity('customers'),
+                countRegistrationsByCity('drivers')
+            ]);
+
             const { count: activeRidesCount } = await supabase
                 .from('rides')
                 .select('*', { count: 'exact', head: true })
@@ -217,6 +249,7 @@ export default async function handler(req, res) {
                     activeRides: activeRidesCount || 0,
                     earnings: totalEarnings
                 },
+                cityStats: { customers: customerCityStats, drivers: driverCityStats },
                 adminWhatsapp: adminWhatsappData ? adminWhatsappData.value : '249100979529'
             });
         }
@@ -225,7 +258,7 @@ export default async function handler(req, res) {
         if (action === 'list_customers') {
             const { data, error } = await supabase
                 .from('customers')
-                .select('id, full_name, phone, phone2, is_verified, travel_restriction_type, travel_restriction_until, travel_restriction_reason, reliability_score, created_at')
+                .select('id, full_name, phone, phone2, residence_city, is_verified, travel_restriction_type, travel_restriction_until, travel_restriction_reason, reliability_score, created_at')
                 .order('created_at', { ascending: false });
 
             if (error) throw error;
@@ -329,7 +362,7 @@ export default async function handler(req, res) {
         if (action === 'list_drivers') {
             const { data, error } = await supabase
                 .from('drivers')
-                .select('id, full_name, whatsapp_number, phone, car_model, car_type, car_plate, plate_number, car_color, balance, is_active, is_approved, is_banned, ban_until, ban_reason, created_at, license_image_url, vehicle_registration_url, car_photo_url, plate_photo_url')
+                .select('id, full_name, whatsapp_number, phone, residence_city, car_model, car_type, car_plate, plate_number, car_color, balance, is_active, is_approved, is_banned, ban_until, ban_reason, created_at, license_image_url, vehicle_registration_url, car_photo_url, plate_photo_url')
                 .order('created_at', { ascending: false });
 
             if (error) throw error;
@@ -340,7 +373,7 @@ export default async function handler(req, res) {
         if (action === 'list_pending_drivers') {
             const { data, error } = await supabase
                 .from('drivers')
-                .select('id, full_name, whatsapp_number, phone, car_model, car_type, car_plate, plate_number, car_color, balance, is_active, is_approved, created_at, license_image_url, vehicle_registration_url, car_photo_url, plate_photo_url')
+                .select('id, full_name, whatsapp_number, phone, residence_city, car_model, car_type, car_plate, plate_number, car_color, balance, is_active, is_approved, created_at, license_image_url, vehicle_registration_url, car_photo_url, plate_photo_url')
                 .eq('is_approved', false)
                 .order('created_at', { ascending: false });
 
@@ -639,6 +672,17 @@ export default async function handler(req, res) {
             }
 
             return res.status(200).json({ success: true });
+        }
+
+        // --- ACTIVE VEHICLE CATEGORIES FOR DRIVER REGISTRATION ---
+        if (action === 'get_vehicle_categories') {
+            const { data, error } = await supabase
+                .from('vehicle_categories')
+                .select('id,name_ar,description_ar,price_multiplier,is_active,sort_order')
+                .eq('is_active', true)
+                .order('sort_order', { ascending: true });
+            if (error) throw error;
+            return res.status(200).json({ success: true, categories: data || [] });
         }
 
         // --- ADD VEHICLE CATEGORY ---
