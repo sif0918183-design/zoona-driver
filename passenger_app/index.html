@@ -1802,6 +1802,11 @@
                 </div>
 
                 <div class="form-group">
+                    <label class="form-label" for="register-residence-city">مدينة الإقامة *</label>
+                    <input type="text" id="register-residence-city" class="form-input" placeholder="مثال: مدني" required maxlength="100">
+                </div>
+
+                <div class="form-group">
                     <label class="form-label" for="register-phone">
                         <i class="ph-light ph-phone neon-icon-emerald"></i>
                         رقم الواتساب (إلزامي)
@@ -3044,9 +3049,10 @@ async function registerCustomer() {
     const fullName = document.getElementById('register-fullname').value.trim();
     const phone = document.getElementById('register-phone').value.trim();
     const phone2 = document.getElementById('register-phone2').value.trim();
+    const residenceCity = document.getElementById('register-residence-city').value.trim();
     const password = document.getElementById('register-password').value;
 
-    if (!fullName || !phone || !phone2 || !password) {
+    if (!fullName || !phone || !phone2 || !residenceCity || !password) {
         showNotification('الرجاء إكمال جميع الحقول الإلزامية', 'error');
         return;
     }
@@ -3102,6 +3108,7 @@ async function registerCustomer() {
                 fullName,
                 phone,
                 phone2,
+                residenceCity,
                 password,
                 turnstileToken: window.turnstileToken
             })
