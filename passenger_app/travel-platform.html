@@ -1282,9 +1282,12 @@ const DEFAULT_CATEGORIES = [
 function getCategoryRank(categoryName) {
     if (!categoryName) return 1;
     const n = categoryName.toLowerCase();
+    if (n.includes('tuktuk') || n.includes('ركشة')) return 0;
     if (n.includes('اقتصادي') || n.includes('economy')) return 1;
     if (n.includes('مريح') || n.includes('comfort')) return 2;
+    if (n.includes('minibus') || n.includes('شريحة')) return 3;
     if (n.includes('عالي') || n.includes('suv') || n.includes('vip')) return 3;
+    if (n.includes('pickup') || n.includes('بوكس')) return 4;
     return 1;
 }
 
