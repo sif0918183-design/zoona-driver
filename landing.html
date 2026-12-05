@@ -192,7 +192,22 @@
       .wa{bottom:94px}
     }
 
-  </style>
+  
+    .driver-modal{position:fixed;inset:0;z-index:200;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(2,24,19,.72);backdrop-filter:blur(5px)}
+    .driver-modal.open{display:flex}
+    .driver-modal-card{width:min(100%,460px);max-height:min(88vh,720px);overflow:auto;background:#fff;border-radius:24px;padding:24px;color:var(--text);box-shadow:0 24px 70px rgba(0,0,0,.3);position:relative}
+    .driver-modal-close{position:absolute;left:14px;top:12px;width:36px;height:36px;border:0;border-radius:50%;background:#edf4f0;color:var(--ink);font-size:1.4rem;cursor:pointer}
+    .driver-modal-card h2{font-size:1.45rem;margin:0 38px 5px 0}
+    .driver-modal-card .modal-lead{color:var(--muted);margin:0 0 15px;font-size:.94rem}
+    .modal-credit{padding:12px 15px;border-radius:14px;background:#eaf8ef;color:#087f4d;font-weight:700;margin-bottom:15px}
+    .modal-credit strong{font:800 1.5rem var(--head);margin-inline-start:6px}
+    .modal-steps{list-style:none;display:grid;gap:10px;margin:0 0 18px;padding:0}
+    .modal-steps li{display:flex;gap:10px;align-items:flex-start;padding:11px 12px;border:1px solid var(--line);border-radius:13px;font-size:.92rem;line-height:1.6}
+    .modal-steps b{display:grid;place-items:center;flex:none;width:27px;height:27px;border-radius:9px;background:#e8f5ed;color:var(--green2)}
+    .driver-modal-card .modal-play{width:100%;min-height:52px}
+    .modal-help{font-size:.82rem;color:var(--muted);margin:12px 0 0}
+    body.modal-open{overflow:hidden}
+\n  </style>
 </head>
 <body>
 <header>
@@ -202,7 +217,7 @@
       <li><a href="#home">الرئيسية</a></li><li><a href="#services">خدماتنا</a></li><li><a href="#limousine">ليموزين تراكا</a></li><li><a href="#drivers">للسائقين</a></li><li><a href="#download">تحميل التطبيقات</a></li>
     </ul>
     <div class="nav-cta">
-      <a class="btn dark-outline driver-nav" href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">تطبيق السائقين</a>
+      <a class="btn dark-outline driver-nav" href="#driver-download" data-driver-download>تطبيق السائقين</a>
       <a class="btn primary" href="https://play.google.com/store/apps/details?id=com.tracka.app">اطلب الآن</a>
       <button class="menu-btn" id="menu-btn" aria-label="فتح القائمة" aria-expanded="false" aria-controls="nav-links"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
@@ -218,7 +233,7 @@
         <p class="lead">مشوارك داخل المدينة، سفريتك إلى مدينة أخرى، أو سيارة بسائق تحت تصرفك بالأيام. اختر الخدمة التي تناسبك، وانطلق مع تراكا.</p>
         <div class="hero-actions">
           <a class="btn primary" href="https://play.google.com/store/apps/details?id=com.tracka.app">حمّل تطبيق الركاب</a>
-          <a class="btn dark-outline" href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">حمّل تطبيق السائقين من Google Play</a>
+          <a class="btn dark-outline" href="#driver-download" data-driver-download>حمّل تطبيق السائقين من Google Play</a>
         </div>
         <div class="hero-proof">
           <div class="proof"><strong>3 خدمات</strong><span>في منظومة واحدة</span></div>
@@ -322,7 +337,7 @@
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M5 12l4 4L19 6"/></svg><span>طلبات تأجير يومي ضمن خدمة ليموزين تراكا.</span></li>
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M5 12l4 4L19 6"/></svg><span>رصيد ترحيبي قدره 10,000 للسائق الجديد.</span></li>
         </ul>
-        <a class="btn primary" href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">حمّل تطبيق السائقين</a>
+        <a class="btn primary" href="#driver-download" data-driver-download>حمّل تطبيق السائقين</a>
       </div>
     </div>
   </section>
@@ -374,7 +389,7 @@
         <article class="app-card">
           <div class="app-card-head"><div class="app-card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 15l2-6h14l2 6M5 15v3h3v-3m8 0v3h3v-3M5 15h14"/></svg></div><div><h3>تطبيق السائقين</h3><small>للتسجيل واستقبال الطلبات</small></div></div>
           <p>انضم إلى شبكة تراكا، وتابع طلبات الرحلات الداخلية والسفريات والليموزين.</p>
-          <a class="btn gold" href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">تحميل تطبيق السائقين من Google Play</a>
+          <a class="btn gold" href="#driver-download" data-driver-download>تحميل تطبيق السائقين من Google Play</a>
         </article>
       </div>
       <p class="download-note">للاستفسار والدعم: <a href="https://wa.me/249110269224" style="color:#fff;text-decoration:underline">تواصل معنا عبر واتساب</a></p>
@@ -387,8 +402,8 @@
     <div class="foot-grid">
       <div><a class="logo" href="#home"><img src="assets/branding/icon-512x512.png" alt="شعار تراكا"><span>تراكا للنقل</span></a><p>ثلاث خدمات تنقلك إلى وجهتك: رحلات داخلية فورية، سفريات بين المدن، وتأجير سيارات بسائق.</p></div>
       <div><h4>خدماتنا</h4><ul><li><a href="#services">الرحلات الداخلية</a></li><li><a href="#travel">السفريات بين المدن</a></li><li><a href="#limousine">ليموزين تراكا</a></li><li><a href="#faq">الأسئلة الشائعة</a></li></ul></div>
-      <div><h4>للسائقين</h4><ul><li><a href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">تحميل تطبيق السائقين من Google Play</a></li><li><a href="#drivers">مزايا الانضمام</a></li><li><a href="https://wa.me/249110269224">دعم السائقين</a></li></ul></div>
-      <div><h4>تواصل معنا</h4><ul><li><a href="https://wa.me/249110269224">واتساب: +249 110 269 224</a></li><li><a href="https://play.google.com/store/apps/details?id=com.tracka.app">تطبيق الركاب</a></li><li><a href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">تطبيق السائقين</a></li></ul></div>
+      <div><h4>للسائقين</h4><ul><li><a href="#driver-download" data-driver-download>تحميل تطبيق السائقين من Google Play</a></li><li><a href="#drivers">مزايا الانضمام</a></li><li><a href="https://wa.me/249110269224">دعم السائقين</a></li></ul></div>
+      <div><h4>تواصل معنا</h4><ul><li><a href="https://wa.me/249110269224">واتساب: +249 110 269 224</a></li><li><a href="https://play.google.com/store/apps/details?id=com.tracka.app">تطبيق الركاب</a></li><li><a href="#driver-download" data-driver-download>تطبيق السائقين</a></li></ul></div>
     </div>
     <div class="foot-bottom"><span>&copy; 2026 تراكا للنقل. جميع الحقوق محفوظة.</span><span>باستخدامك للتطبيق فإنك توافق على <a href="privacy-policy.html">سياسة الخصوصية</a></span></div>
   </div>
@@ -417,8 +432,40 @@
 
 <div class="mobile-download-bar" aria-label="تحميل تطبيقات تراكا">
   <a class="btn primary" href="https://play.google.com/store/apps/details?id=com.tracka.app">تطبيق الركاب</a>
-  <a class="btn gold" href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">تطبيق السائقين</a>
+  <a class="btn gold" href="#driver-download" data-driver-download>تطبيق السائقين</a>
 </div>
 
+
+<div class="driver-modal" id="driver-download-modal" role="dialog" aria-modal="true" aria-labelledby="driver-modal-title" aria-hidden="true">
+  <div class="driver-modal-card">
+    <button class="driver-modal-close" type="button" aria-label="إغلاق النافذة">×</button>
+    <h2 id="driver-modal-title">قبل تنزيل تطبيق تراكا للسائقين</h2>
+    <p class="modal-lead">بعد التثبيت، تأكد من تفعيل الإعدادات التالية:</p>
+    <div class="modal-credit">رصيد ترحيبي مجاني للسائق الجديد <strong>10,000</strong></div>
+    <ul class="modal-steps">
+      <li><b>1</b><span><strong>الظهور أمام التطبيقات الأخرى:</strong> فعّل السماح لتظهر نوافذ وتنبيهات الرحلات بصورة صحيحة.</span></li>
+      <li><b>2</b><span><strong>الموقع GPS:</strong> اسمح بالوصول إلى الموقع وفعّل خدمة الموقع في الهاتف.</span></li>
+      <li><b>3</b><span><strong>الإشعارات:</strong> اسمح للتطبيق بإرسال التنبيهات لتصلك الطلبات فور ورودها.</span></li>
+      <li><b>4</b><span><strong>الصوت:</strong> أوقف الوضع الصامت وارفع صوت التنبيهات.</span></li>
+    </ul>
+    <a class="btn gold modal-play" href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app" target="_blank" rel="noopener">تنزيل التطبيق من Google Play</a>
+    <p class="modal-help">قد تختلف أسماء الإعدادات حسب نوع الهاتف.</p>
+  </div>
+</div>
+
+<script>
+(function(){
+  const modal=document.getElementById('driver-download-modal');
+  if(!modal)return;
+  const close=modal.querySelector('.driver-modal-close');
+  function hide(){modal.classList.remove('open');modal.setAttribute('aria-hidden','true');document.body.classList.remove('modal-open');}
+  document.addEventListener('click',function(e){
+    const trigger=e.target.closest('[data-driver-download]');
+    if(trigger){e.preventDefault();modal.classList.add('open');modal.setAttribute('aria-hidden','false');document.body.classList.add('modal-open');close.focus();return;}
+    if(e.target===modal||e.target.closest('.driver-modal-close'))hide();
+  });
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&modal.classList.contains('open'))hide();});
+})();
+</script>
 </body>
 </html>
