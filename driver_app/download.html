@@ -4,81 +4,45 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#063b30">
-  <meta name="description" content="إعداد أذونات تطبيق تراكا للسائقين لضمان استقبال الرحلات والتنبيهات بصورة صحيحة.">
-  <title>إعداد تطبيق السائقين | تراكا</title>
+  <meta name="description" content="إرشادات مختصرة لإعداد تطبيق تراكا للسائقين.">
+  <title>إرشادات تطبيق السائقين | تراكا</title>
   <link rel="icon" href="../assets/branding/driver-app-icon.png">
-  <link rel="apple-touch-icon" href="../assets/branding/driver-app-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <style>
-    :root{--green:#087f55;--deep:#063b30;--ink:#17352c;--muted:#65776f;--line:#e1ebe5;--bg:#f3f7f4;--gold:#ffd16b}
     *{box-sizing:border-box}
-    body{margin:0;background:var(--bg);color:var(--ink);font-family:'Tajawal',sans-serif;line-height:1.75}
-    .page{width:min(100% - 28px,520px);margin:auto;padding:calc(18px + env(safe-area-inset-top,0px)) 0 28px}
-    .hero{position:relative;overflow:hidden;text-align:center;color:#fff;background:radial-gradient(circle at 10% 0,rgba(255,209,107,.18),transparent 32%),linear-gradient(145deg,#087f55,var(--deep));padding:26px 20px 24px;border-radius:25px;box-shadow:0 14px 34px rgba(6,59,48,.18)}
-    .hero:after{content:"";position:absolute;width:190px;height:190px;border:1px solid rgba(255,255,255,.12);border-radius:50%;left:-90px;bottom:-120px;box-shadow:0 0 0 22px rgba(255,255,255,.035)}
-    .logo{width:76px;height:76px;object-fit:cover;border-radius:19px;border:2px solid rgba(255,209,107,.65);box-shadow:0 8px 22px #002d2280;margin:0 auto 13px}
-    .tag{display:inline-block;padding:4px 12px;border:1px solid #ffffff45;border-radius:99px;background:#ffffff18;color:#fff1c9;font-size:.8rem;font-weight:800;margin-bottom:10px}
-    h1{font-size:1.65rem;line-height:1.35;margin:0 0 8px;font-weight:900}
-    .hero p{color:#e0f1e9;margin:0;font-size:.98rem}
-    .intro{margin:20px 4px 13px;color:var(--muted);font-size:.96rem}
-    .notice{display:flex;align-items:flex-start;gap:11px;padding:14px;background:#fff8e7;border:1px solid #f2dfae;border-radius:15px;color:#73551a;margin-bottom:14px;font-size:.9rem;font-weight:700}
-    .notice svg{width:22px;height:22px;flex:none;margin-top:2px}
-    .steps{display:grid;gap:11px}
-    .step{display:flex;gap:13px;align-items:flex-start;background:#fff;border:1px solid var(--line);border-radius:17px;padding:15px 14px;box-shadow:0 4px 14px rgba(20,55,40,.035)}
-    .number{width:34px;height:34px;flex:none;border-radius:11px;background:#e8f5ed;color:var(--green);display:grid;place-items:center;font-weight:900}
-    .step h2{font-size:1.02rem;margin:0 0 3px;color:var(--deep);font-weight:900}
-    .step p{font-size:.9rem;color:var(--muted);margin:0;line-height:1.65}
-    .important{border-color:#b9dfca;background:#f5fff8}
-    .important .number{background:var(--green);color:white}
-    .help{margin-top:15px;padding:14px 15px;background:#eaf3ee;border-radius:15px;color:#426052;font-size:.88rem}
-    .help strong{color:var(--deep)}
-    .footer{text-align:center;color:#91a098;font-size:.78rem;margin-top:20px}
-    @media(max-width:380px){.page{width:calc(100% - 20px)}.hero{padding:22px 15px}h1{font-size:1.48rem}.step{padding:13px 11px}}
+    body{margin:0;padding:22px 14px;background:#f3f7f4;color:#17352c;font-family:'Tajawal',sans-serif;line-height:1.75}
+    main{width:min(100%,500px);margin:auto;background:#fff;border-radius:22px;padding:24px;box-shadow:0 12px 35px #063b3018}
+    header{text-align:center;background:linear-gradient(145deg,#087f55,#063b30);color:#fff;padding:22px 16px;border-radius:18px;margin-bottom:18px}
+    header img{width:65px;height:65px;object-fit:cover;border-radius:16px;margin-bottom:8px}
+    h1{font-size:1.4rem;margin:0 0 5px}header p{margin:0;color:#e0f1e9}
+    .credit{padding:12px;background:#eaf8ef;color:#087f4d;border-radius:13px;font-weight:800;margin-bottom:16px;text-align:center}
+    .credit strong{font-size:1.5rem;margin-inline-start:5px}
+    ul{list-style:none;padding:0;margin:0;display:grid;gap:10px}
+    li{display:flex;gap:11px;align-items:flex-start;padding:12px;border:1px solid #e1ebe5;border-radius:13px}
+    li b{flex:none;width:29px;height:29px;display:grid;place-items:center;border-radius:9px;background:#e8f5ed;color:#087f55}
+    li span{font-size:.94rem}
+    a{display:block;text-align:center;text-decoration:none;background:#087f55;color:white;font-weight:800;padding:14px;border-radius:99px;margin-top:18px}
+    .note{text-align:center;color:#65776f;font-size:.82rem;margin:12px 0 0}
   </style>
 </head>
 <body>
-  <main class="page">
-    <header class="hero">
-      <img class="logo" src="../assets/branding/driver-app-icon.png" alt="شعار تراكا للسائقين">
-      <div class="tag">مرحباً بك في تراكا</div>
-      <h1>خطوة أخيرة لتكون جاهزاً لاستقبال الرحلات</h1>
-      <p>بعد تثبيت تطبيق السائقين، فعّل الأذونات التالية ليعمل التطبيق بصورة صحيحة.</p>
-    </header>
-
-    <p class="intro">يرجى مراجعة إعدادات هاتفك والتأكد من تفعيل هذه الخيارات:</p>
-
-    <div class="notice">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4m0 4h.01M10.3 3.9 2.8 17.1A2 2 0 0 0 4.5 20h15a2 2 0 0 0 1.7-2.9L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
-      <span>مهم جداً: إذن الظهور أمام التطبيقات الأخرى ضروري لظهور تنبيهات وواجهات الرحلات بالشكل الصحيح أثناء استخدام الهاتف.</span>
-    </div>
-
-    <section class="steps" aria-label="إعداد أذونات التطبيق">
-      <article class="step important">
-        <div class="number">1</div>
-        <div><h2>السماح بالظهور أمام التطبيقات الأخرى</h2><p>افتح إعدادات الهاتف ← التطبيقات ← تراكا للسائقين ← الظهور أمام التطبيقات الأخرى، ثم فعّل السماح.</p></div>
-      </article>
-      <article class="step">
-        <div class="number">2</div>
-        <div><h2>السماح بالوصول إلى الموقع</h2><p>اختر السماح أثناء استخدام التطبيق، وفعّل الموقع GPS في الهاتف لاستقبال الطلبات وتحديد موقعك بدقة.</p></div>
-      </article>
-      <article class="step">
-        <div class="number">3</div>
-        <div><h2>تفعيل الإشعارات</h2><p>اسمح للتطبيق بإرسال الإشعارات حتى تصلك تنبيهات طلبات الرحلات فور ورودها.</p></div>
-      </article>
-      <article class="step">
-        <div class="number">4</div>
-        <div><h2>إلغاء تقييد عمل التطبيق</h2><p>إذا كان هاتفك يقيّد عمل التطبيقات في الخلفية، اسمح لتراكا بالعمل في الخلفية واستثنه من توفير البطارية إن توفر الخيار.</p></div>
-      </article>
-      <article class="step">
-        <div class="number">5</div>
-        <div><h2>تشغيل الصوت</h2><p>تأكد من أن الهاتف ليس في الوضع الصامت، وارفع مستوى صوت التنبيهات لسماع إشعارات الرحلات.</p></div>
-      </article>
-    </section>
-
-    <div class="help"><strong>تختلف أسماء الإعدادات من هاتف لآخر.</strong> إذا لم تجد الخيار، ابحث في إعدادات الهاتف عن «الظهور أمام التطبيقات الأخرى» أو «عرض فوق التطبيقات».</div>
-    <footer class="footer">© 2026 تراكا للنقل. جميع الحقوق محفوظة.</footer>
-  </main>
+<main>
+  <header>
+    <img src="../assets/branding/driver-app-icon.png" alt="شعار تراكا للسائقين">
+    <h1>إرشادات سريعة للسائق</h1>
+    <p>فعّل هذه الخيارات بعد تثبيت التطبيق.</p>
+  </header>
+  <div class="credit">رصيد ترحيبي مجاني للسائق الجديد <strong>10,000</strong></div>
+  <ul>
+    <li><b>1</b><span><strong>الظهور أمام التطبيقات الأخرى:</strong> فعّل السماح لظهور نوافذ وتنبيهات الرحلات.</span></li>
+    <li><b>2</b><span><strong>الموقع GPS:</strong> اسمح بالوصول إلى الموقع وفعّل خدمة الموقع في الهاتف.</span></li>
+    <li><b>3</b><span><strong>الإشعارات:</strong> اسمح للتطبيق بإرسال التنبيهات لتصلك الطلبات فور ورودها.</span></li>
+    <li><b>4</b><span><strong>الصوت:</strong> أوقف الوضع الصامت وارفع صوت التنبيهات.</span></li>
+  </ul>
+  <a href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">تنزيل تطبيق السائقين من Google Play</a>
+  <p class="note">قد تختلف أسماء الإعدادات حسب نوع الهاتف.</p>
+</main>
 </body>
 </html>
