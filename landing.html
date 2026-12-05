@@ -152,6 +152,46 @@
     @media(max-width:980px){section{padding:70px 0}.hero-grid,.limo-grid,.driver-grid,.about-box{grid-template-columns:1fr;gap:35px}.hero-visual{min-height:340px}.service-grid{grid-template-columns:1fr 1fr}.service-card:last-child{grid-column:1/-1}.trust-grid{grid-template-columns:1fr 1fr}.foot-grid{grid-template-columns:1fr 1fr}.nav-links{display:none}.menu-btn{display:block}.nav-links.open{display:flex;position:absolute;top:76px;right:0;left:0;background:var(--ink);padding:12px 5% 20px;flex-direction:column;align-items:stretch;gap:0}.nav-links.open a{display:block;padding:11px 0}.nav-cta .driver-nav{display:none}}
     @media(max-width:620px){section{padding:58px 0}.nav{height:68px}.logo{font-size:1.15rem}.logo img{width:37px;height:37px}.nav-cta .btn{padding:8px 12px;font-size:.8rem}.nav-links.open{top:68px}.hero{padding:60px 0}.hero h1{font-size:2.35rem}.hero .lead{font-size:1.03rem}.hero-proof{gap:17px}.proof strong{font-size:1.15rem}.hero-visual{min-height:300px}.visual-panel{padding:16px}.visual-service{font-size:.73rem;padding:12px 5px}.service-grid,.steps,.trust-grid,.app-cards{grid-template-columns:1fr}.service-card:last-child{grid-column:auto}.service-card p{min-height:0}.limo-car{min-height:175px}.foot-grid{grid-template-columns:1fr}.about{padding:50px 0}.app-card{text-align:right}.foot-bottom{flex-direction:column}.wa{width:52px;height:52px;bottom:15px;left:15px}}
     @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{transition:none!important;animation:none!important}}
+  
+    /* Mobile-first conversion refinements */
+    .hero{position:relative}
+    .hero:after{content:"";position:absolute;inset:auto -12% -170px auto;width:340px;height:340px;border:1px solid rgba(255,255,255,.08);border-radius:50%;box-shadow:0 0 0 28px rgba(255,255,255,.025),0 0 0 58px rgba(255,255,255,.018);pointer-events:none}
+    .hero-actions .btn{min-height:54px;padding-inline:25px}
+    .hero-actions .primary{box-shadow:0 12px 28px rgba(16,179,106,.24)}
+    .driver-nav{white-space:nowrap}
+    .mobile-download-bar{display:none}
+    @media(max-width:620px){
+      body{padding-bottom:82px}
+      .wrap{width:min(100% - 32px,560px)}
+      .hero{padding:46px 0 38px}
+      .hero-grid{gap:22px}
+      .hero h1{font-size:clamp(2.15rem,10vw,2.8rem);line-height:1.28;margin-bottom:12px}
+      .hero .lead{font-size:1rem;line-height:1.85;margin-bottom:20px}
+      .hero-actions{display:grid;grid-template-columns:1fr;gap:10px}
+      .hero-actions .btn{width:100%;min-height:52px}
+      .hero-proof{justify-content:space-between;gap:8px;margin-top:24px;padding-top:18px}
+      .proof{flex:1;min-width:0}
+      .proof strong{font-size:1.02rem}
+      .proof span{font-size:.73rem;line-height:1.5;display:block}
+      .hero-visual{min-height:0}
+      .visual-panel{width:100%;padding:14px;border-radius:22px}
+      .visual-route{padding:13px 10px}
+      .visual-services{gap:6px}
+      .visual-service{font-size:.7rem}
+      .service-card,.step,.trust-card{padding:22px}
+      .service-grid{gap:12px}
+      .section-head{margin-bottom:26px}
+      .section-head p{font-size:.98rem}
+      .drivers .driver-grid{gap:22px}
+      .credit{padding:26px}
+      .download{padding-bottom:48px}
+      .app-card{padding:20px}
+      .mobile-download-bar{position:fixed;z-index:80;right:10px;left:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px;border:1px solid rgba(255,255,255,.16);border-radius:18px;background:rgba(4,37,31,.96);box-shadow:0 12px 35px rgba(0,0,0,.25);backdrop-filter:blur(14px)}
+      .mobile-download-bar .btn{min-height:44px;padding:9px 7px;font-size:.78rem;white-space:nowrap}
+      .mobile-download-bar .btn svg{width:17px;height:17px}
+      .wa{bottom:94px}
+    }
+
   </style>
 </head>
 <body>
@@ -162,7 +202,7 @@
       <li><a href="#home">الرئيسية</a></li><li><a href="#services">خدماتنا</a></li><li><a href="#limousine">ليموزين تراكا</a></li><li><a href="#drivers">للسائقين</a></li><li><a href="#download">تحميل التطبيقات</a></li>
     </ul>
     <div class="nav-cta">
-      <a class="btn dark-outline driver-nav" href="https://tracka.zoonasd.com/driver_app/download.html">انضم كسائق</a>
+      <a class="btn dark-outline driver-nav" href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">تطبيق السائقين</a>
       <a class="btn primary" href="https://play.google.com/store/apps/details?id=com.tracka.app">اطلب الآن</a>
       <button class="menu-btn" id="menu-btn" aria-label="فتح القائمة" aria-expanded="false" aria-controls="nav-links"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
@@ -178,7 +218,7 @@
         <p class="lead">مشوارك داخل المدينة، سفريتك إلى مدينة أخرى، أو سيارة بسائق تحت تصرفك بالأيام. اختر الخدمة التي تناسبك، وانطلق مع تراكا.</p>
         <div class="hero-actions">
           <a class="btn primary" href="https://play.google.com/store/apps/details?id=com.tracka.app">حمّل تطبيق الركاب</a>
-          <a class="btn dark-outline" href="https://tracka.zoonasd.com/driver_app/download.html">سجّل في تطبيق السائقين</a>
+          <a class="btn dark-outline" href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">حمّل تطبيق السائقين من Google Play</a>
         </div>
         <div class="hero-proof">
           <div class="proof"><strong>3 خدمات</strong><span>في منظومة واحدة</span></div>
@@ -282,7 +322,7 @@
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M5 12l4 4L19 6"/></svg><span>طلبات تأجير يومي ضمن خدمة ليموزين تراكا.</span></li>
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M5 12l4 4L19 6"/></svg><span>رصيد ترحيبي قدره 10,000 للسائق الجديد.</span></li>
         </ul>
-        <a class="btn primary" href="https://tracka.zoonasd.com/driver_app/download.html">حمّل تطبيق السائقين وسجّل الآن</a>
+        <a class="btn primary" href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">حمّل تطبيق السائقين</a>
       </div>
     </div>
   </section>
@@ -334,7 +374,7 @@
         <article class="app-card">
           <div class="app-card-head"><div class="app-card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 15l2-6h14l2 6M5 15v3h3v-3m8 0v3h3v-3M5 15h14"/></svg></div><div><h3>تطبيق السائقين</h3><small>للتسجيل واستقبال الطلبات</small></div></div>
           <p>انضم إلى شبكة تراكا، وتابع طلبات الرحلات الداخلية والسفريات والليموزين.</p>
-          <a class="btn gold" href="https://tracka.zoonasd.com/driver_app/download.html">تحميل تطبيق السائقين</a>
+          <a class="btn gold" href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">تحميل تطبيق السائقين من Google Play</a>
         </article>
       </div>
       <p class="download-note">للاستفسار والدعم: <a href="https://wa.me/249110269224" style="color:#fff;text-decoration:underline">تواصل معنا عبر واتساب</a></p>
@@ -347,8 +387,8 @@
     <div class="foot-grid">
       <div><a class="logo" href="#home"><img src="assets/branding/icon-512x512.png" alt="شعار تراكا"><span>تراكا للنقل</span></a><p>ثلاث خدمات تنقلك إلى وجهتك: رحلات داخلية فورية، سفريات بين المدن، وتأجير سيارات بسائق.</p></div>
       <div><h4>خدماتنا</h4><ul><li><a href="#services">الرحلات الداخلية</a></li><li><a href="#travel">السفريات بين المدن</a></li><li><a href="#limousine">ليموزين تراكا</a></li><li><a href="#faq">الأسئلة الشائعة</a></li></ul></div>
-      <div><h4>للسائقين</h4><ul><li><a href="https://tracka.zoonasd.com/driver_app/download.html">تحميل تطبيق السائقين</a></li><li><a href="#drivers">مزايا الانضمام</a></li><li><a href="https://wa.me/249110269224">دعم السائقين</a></li></ul></div>
-      <div><h4>تواصل معنا</h4><ul><li><a href="https://wa.me/249110269224">واتساب: +249 110 269 224</a></li><li><a href="https://play.google.com/store/apps/details?id=com.tracka.app">تطبيق الركاب</a></li><li><a href="https://tracka.zoonasd.com/driver_app/download.html">تطبيق السائقين</a></li></ul></div>
+      <div><h4>للسائقين</h4><ul><li><a href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">تحميل تطبيق السائقين من Google Play</a></li><li><a href="#drivers">مزايا الانضمام</a></li><li><a href="https://wa.me/249110269224">دعم السائقين</a></li></ul></div>
+      <div><h4>تواصل معنا</h4><ul><li><a href="https://wa.me/249110269224">واتساب: +249 110 269 224</a></li><li><a href="https://play.google.com/store/apps/details?id=com.tracka.app">تطبيق الركاب</a></li><li><a href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">تطبيق السائقين</a></li></ul></div>
     </div>
     <div class="foot-bottom"><span>&copy; 2026 تراكا للنقل. جميع الحقوق محفوظة.</span><span>باستخدامك للتطبيق فإنك توافق على <a href="privacy-policy.html">سياسة الخصوصية</a></span></div>
   </div>
@@ -374,5 +414,11 @@
   });
 })();
 </script>
+
+<div class="mobile-download-bar" aria-label="تحميل تطبيقات تراكا">
+  <a class="btn primary" href="https://play.google.com/store/apps/details?id=com.tracka.app">تطبيق الركاب</a>
+  <a class="btn gold" href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">تطبيق السائقين</a>
+</div>
+
 </body>
 </html>
