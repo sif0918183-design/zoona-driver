@@ -60,7 +60,7 @@ async function getConfiguredDriverVehicleTypes() {
         const id = typeof vehicle?.id === 'string' ? vehicle.id.trim().toLowerCase() : '';
         const name = typeof vehicle?.name === 'string' ? vehicle.name.trim()
             : (typeof vehicle?.name_ar === 'string' ? vehicle.name_ar.trim() : '');
-        if (/^[a-z0-9_-]+$/.test(id) && name && !unique.has(id)) {
+        if (/^[a-z][a-z0-9_-]{0,49}$/.test(id) && name && !unique.has(id)) {
             unique.set(id, { id, name });
         }
     });
@@ -992,6 +992,11 @@ export default async function handler(req, res) {
             const { vehicles } = req.body;
             if (!vehicles || !Array.isArray(vehicles)) {
                 return res.status(400).json({ success: false, error: 'الرجاء إرسال مصفوفة المركبات بشكل صحيح' });
+            }
+            const vehicleIds = vehicles.map(vehicle => String(vehicle?.id || '').trim().toLowerCase());
+            if (vehicleIds.some(id => !/^[a-z][a-z0-9_-]{0,49}$/.test(id)) ||
+                new Set(vehicleIds).size !== vehicleIds.length) {
+                return res.status(400).json({ success: false, error: 'معرفات فئات المركبات يجب أن تكون إنجليزية فريدة وتبدأ بحرف، مثل pickup أو minibus' });
             }
 
             const valueStr = JSON.stringify(vehicles);
