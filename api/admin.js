@@ -34,6 +34,48 @@ function passcodeMatches(storedValue, suppliedValue) {
     return stored.length === supplied.length && crypto.timingSafeEqual(stored, supplied);
 }
 
+// Driver car_type values must be the canonical IDs configured for instant rides.
+// Fail closed when the setting is missing or malformed; never fall back to legacy VIP/SUV options.
+async function getConfiguredDriverVehicleTypes() {
+    const { data, error } = await supabase
+        .from('system_settings')
+        .select('value')
+        .eq('key', 'instant_vehicle_prices')
+        .maybeSingle();
+
+    if (error) throw error;
+    if (!data || data.value == null) throw new Error('فئات الرحلات الفورية غير متاحة حالياً');
+
+    let configured;
+    try {
+        configured = typeof data.value === 'string' ? JSON.parse(data.value) : data.value;
+    } catch {
+        throw new Error('إعداد فئات الرحلات الفورية غير صالح');
+    }
+
+    if (!Array.isArray(configured)) throw new Error('إعداد فئات الرحلات الفورية غير صالح');
+
+    const unique = new Map();
+    configured.forEach((vehicle) => {
+        const id = typeof vehicle?.id === 'string' ? vehicle.id.trim().toLowerCase() : '';
+        const name = typeof vehicle?.name === 'string' ? vehicle.name.trim()
+            : (typeof vehicle?.name_ar === 'string' ? vehicle.name_ar.trim() : '');
+        if (/^[a-z0-9_-]+$/.test(id) && name && !unique.has(id)) {
+            unique.set(id, { id, name });
+        }
+    });
+
+    if (!unique.size) throw new Error('لا توجد فئات سيارات معتمدة للرحلات الفورية');
+    return Array.from(unique.values());
+}
+
+async function normalizeConfiguredDriverVehicleType(value) {
+    const id = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (!id) return null;
+    const vehicles = await getConfiguredDriverVehicleTypes();
+    return vehicles.some((vehicle) => vehicle.id === id) ? id : null;
+}
+
 // Validate and normalize a popup message payload coming from the admin panel.
 // Rejects unsafe button URLs and invalid enum values before touching the database.
 function buildPopupPayload(raw) {
@@ -388,6 +430,11 @@ export default async function handler(req, res) {
                 return res.status(400).json({ success: false, error: 'بيانات غير مكتملة للموافقة' });
             }
 
+            const normalizedCarType = await normalizeConfiguredDriverVehicleType(car_type);
+            if (!normalizedCarType) {
+                return res.status(400).json({ success: false, error: 'فئة السيارة المختارة غير موجودة ضمن فئات الرحلات الفورية المعتمدة' });
+            }
+
             const initialBalance = parseInt(balance) || 10000;
 
             const { data: driver, error: fErr } = await supabase
@@ -401,7 +448,7 @@ export default async function handler(req, res) {
             const { error: uErr } = await supabase
                 .from('drivers')
                 .update({
-                    car_type: car_type,
+                    car_type: normalizedCarType,
                     balance: initialBalance,
                     is_approved: true,
                     is_active: true
@@ -447,6 +494,16 @@ export default async function handler(req, res) {
 
             if (!id) {
                 return res.status(400).json({ success: false, error: 'id is required' });
+            }
+
+            let normalizedCarType;
+            if (car_type !== undefined) {
+                normalizedCarType = await normalizeConfiguredDriverVehicleType(car_type);
+                // Keep the already-existing legacy VIP value editable for compatibility only.
+                if (!normalizedCarType && String(car_type).trim().toLowerCase() !== 'vip') {
+                    return res.status(400).json({ success: false, error: 'فئة السيارة المختارة غير موجودة ضمن فئات الرحلات الفورية المعتمدة' });
+                }
+                if (normalizedCarType) req.body.car_type = normalizedCarType;
             }
 
             const updates = {
@@ -674,7 +731,13 @@ export default async function handler(req, res) {
             return res.status(200).json({ success: true });
         }
 
-        // --- ACTIVE VEHICLE CATEGORIES FOR DRIVER REGISTRATION ---
+        // --- CANONICAL VEHICLE TYPES FOR DRIVER ACTIVATION / ADMIN-ADDED DRIVERS ---
+        if (action === 'get_driver_vehicle_types') {
+            const vehicles = await getConfiguredDriverVehicleTypes();
+            return res.status(200).json({ success: true, vehicles });
+        }
+
+        // --- ACTIVE VEHICLE CATEGORIES FOR OTHER ADMIN SCREENS ---
         if (action === 'get_vehicle_categories') {
             const { data, error } = await supabase
                 .from('vehicle_categories')
@@ -798,6 +861,11 @@ export default async function handler(req, res) {
                 return res.status(400).json({ success: false, error: 'الرجاء ملء جميع الحقول المطلوبة' });
             }
 
+            const normalizedCarType = await normalizeConfiguredDriverVehicleType(carType);
+            if (!normalizedCarType) {
+                return res.status(400).json({ success: false, error: 'فئة السيارة المختارة غير موجودة ضمن فئات الرحلات الفورية المعتمدة' });
+            }
+
             // Check plate duplicate
             const { data: dupPlate } = await supabase
                 .from('drivers')
@@ -830,7 +898,7 @@ export default async function handler(req, res) {
                     whatsapp_number: phone.trim(),
                     password: passwordHash,
                     car_model: carModel.trim(),
-                    car_type: carType,
+                    car_type: normalizedCarType,
                     car_plate: carPlate.toUpperCase().trim(),
                     car_color: carColor.trim(),
                     balance: parseInt(initialBalance) || 15000,
