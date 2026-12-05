@@ -500,10 +500,12 @@ export default async function handler(req, res) {
             if (car_type !== undefined) {
                 normalizedCarType = await normalizeConfiguredDriverVehicleType(car_type);
                 // Keep the already-existing legacy VIP value editable for compatibility only.
-                if (!normalizedCarType && String(car_type).trim().toLowerCase() !== 'vip') {
-                    return res.status(400).json({ success: false, error: 'فئة السيارة المختارة غير موجودة ضمن فئات الرحلات الفورية المعتمدة' });
+                if (!normalizedCarType) {
+                    if (String(car_type).trim().toLowerCase() !== 'vip') {
+                        return res.status(400).json({ success: false, error: 'فئة السيارة المختارة غير موجودة ضمن فئات الرحلات الفورية المعتمدة' });
+                    }
+                    normalizedCarType = 'vip';
                 }
-                if (normalizedCarType) req.body.car_type = normalizedCarType;
             }
 
             const updates = {
