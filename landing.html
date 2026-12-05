@@ -213,37 +213,37 @@
     .modal-help{font-size:.82rem;color:var(--muted);margin:12px 0 0}
     body.modal-open{overflow:hidden}
 \n
-    /* Compact driver download dialog: all guidance stays visible on mobile */
-    .driver-modal{padding:10px}
-    .driver-modal-card{width:min(100%,430px);max-height:94vh;max-height:94dvh;overflow:hidden;padding:15px 16px 14px;border-radius:20px}
-    .driver-modal-close{left:10px;top:9px;width:30px;height:30px;font-size:1.2rem}
-    .driver-modal-card h2{font-size:1.08rem;line-height:1.35;margin:0 34px 5px 0}
-    .driver-modal-card .modal-lead{font-size:.82rem;line-height:1.45;margin:0 0 8px}
-    .modal-credit{font-size:.86rem;line-height:1.5;padding:9px 11px;margin-bottom:9px;border-radius:12px}
-    .modal-credit strong{font-size:1.12rem}
-    .modal-steps{gap:6px;margin:0 0 10px}
-    .modal-steps li{gap:8px;padding:7px 9px;border-radius:11px;font-size:.79rem;line-height:1.42}
-    .modal-steps b{width:23px;height:23px;border-radius:7px;font-size:.78rem}
-    .vehicle-types{margin-bottom:8px}
-    .vehicle-types-title{font-size:.82rem;margin-bottom:5px}
-    .vehicle-types-grid{gap:5px}
-    .vehicle-type{padding:5px 7px;font-size:.7rem;line-height:1.35}
-    .vehicle-type strong{font-size:.74rem}
-    .driver-modal-card .modal-play{min-height:43px;padding:9px 12px;font-size:.88rem}
-    .modal-help{font-size:.72rem;line-height:1.3;margin:7px 0 0;text-align:center}
+    /* Compact driver dialog so the Google Play button remains visible */
+    .driver-modal{padding:6px}
+    .driver-modal-card{width:min(100%,430px);max-height:96vh;max-height:96dvh;overflow-y:auto;padding:10px 12px;border-radius:18px}
+    .driver-modal-close{left:8px;top:7px;width:28px;height:28px;font-size:1.1rem}
+    .driver-modal-card h2{font-size:1rem;line-height:1.25;margin:0 32px 3px 0}
+    .driver-modal-card .modal-lead{font-size:.76rem;line-height:1.3;margin:0 0 5px}
+    .modal-credit{font-size:.78rem;line-height:1.3;padding:6px 8px;margin:0 0 5px;border-radius:9px}
+    .modal-credit strong{font-size:1rem}
+    .modal-steps{gap:3px;margin:0 0 5px}
+    .modal-steps li{gap:6px;padding:4px 7px;border-radius:8px;font-size:.72rem;line-height:1.3}
+    .modal-steps b{width:20px;height:20px;border-radius:6px;font-size:.7rem}
+    .vehicle-types{margin:0 0 5px}
+    .vehicle-types-title{font-size:.76rem;margin:0 0 3px}
+    .vehicle-types-grid{gap:3px}
+    .vehicle-type{padding:3px 6px;border-radius:7px;font-size:.66rem;line-height:1.2}
+    .vehicle-type strong{font-size:.7rem;margin:0}
+    .driver-modal-card .modal-play{width:100%;min-height:42px;padding:7px 10px;font-size:.84rem}
+    .modal-help{display:none}
     @media(max-height:620px){
-      .driver-modal-card{padding:11px 13px}
-      .driver-modal-card h2{font-size:1rem}
-      .driver-modal-card .modal-lead{margin-bottom:5px}
-      .modal-credit{padding:6px 9px;margin-bottom:6px}
-      .modal-steps{gap:4px;margin-bottom:7px}
-      .modal-steps li{padding:5px 8px;font-size:.75rem;line-height:1.34}
-      .vehicle-types{margin-bottom:6px}
-      .vehicle-types-grid{gap:4px}
-      .vehicle-type{padding:4px 6px;font-size:.66rem}
-      .vehicle-type strong{font-size:.7rem}
-      .driver-modal-card .modal-play{min-height:39px}
-      .modal-help{margin-top:5px}
+      .driver-modal-card{padding:7px 10px}
+      .driver-modal-card h2{font-size:.94rem;margin-bottom:2px}
+      .driver-modal-card .modal-lead{font-size:.7rem;margin-bottom:3px}
+      .modal-credit{padding:4px 7px;margin-bottom:3px;font-size:.72rem}
+      .modal-steps{gap:2px;margin-bottom:3px}
+      .modal-steps li{padding:3px 6px;font-size:.67rem;line-height:1.22}
+      .modal-steps b{width:18px;height:18px}
+      .vehicle-types{margin-bottom:3px}
+      .vehicle-types-title{font-size:.72rem;margin-bottom:2px}
+      .vehicle-type{padding:2px 5px;font-size:.62rem}
+      .vehicle-type strong{font-size:.66rem}
+      .driver-modal-card .modal-play{min-height:38px;padding:5px 8px}
     }
 \n  </style>
 </head>
@@ -491,7 +491,7 @@
       <div class="vehicle-types-grid">
         <div class="vehicle-type"><strong>ركشة</strong></div>
         <div class="vehicle-type"><strong>صالون</strong></div>
-        <div class="vehicle-type"><strong>اسبورت</strong></div>
+        <div class="vehicle-type"><strong>اسبورت عائلي</strong></div>
         <div class="vehicle-type"><strong>شريحة</strong></div>
         <div class="vehicle-type"><strong>بوكس دبل كاب</strong></div>
       </div>
