@@ -164,18 +164,22 @@ export default async function handler(req, res) {
         throw new Error('لا توجد فئات سيارات معتمدة في إعدادات الرحلات الداخلية.');
       }
       const categoryMap = new Map((categoryRows || []).map(row => [row.instant_vehicle_id, row]));
-      const categories = instantVehicles.map((vehicle, index) => {
+      const pricedCategoryIds = new Set((prices || []).map(price => String(price.vehicle_category_id)));
+      // Instant-ride categories are not automatically limousine categories.
+      // Show only categories explicitly mapped and assigned active daily limousine pricing.
+      const categories = instantVehicles.reduce((result, vehicle, index) => {
         const mapped = categoryMap.get(String(vehicle.id));
-        if (!mapped) throw new Error('فئة السيارة ' + String(vehicle.name || vehicle.id) + ' غير مربوطة بتسعير الليموزين.');
-        return {
+        if (!mapped || !pricedCategoryIds.has(String(mapped.id))) return result;
+        result.push({
           id: mapped.id,
           instant_vehicle_id: String(vehicle.id),
           name_ar: String(vehicle.name || ''),
           name_en: String(vehicle.name || ''),
           icon_emoji: vehicle.icon || '🚗',
           sort_order: index
-        };
-      });
+        });
+        return result;
+      }, []);
       return res.status(200).json({ success: true, cities, categories, pricing: prices });
     }
 

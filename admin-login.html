@@ -957,7 +957,7 @@
         let allCustomers = [];
         let allDrivers = [];
         let allInstantVehicles = [];
-        let allVehicleCategories = [];
+        let allDriverVehicleTypes = [];
 
         // --- Secure API Helper ---
         async function callAdminAPI(action, params = {}) {
@@ -1013,7 +1013,7 @@
 
                 // Load all data
                 loadInstantVehicles();
-                loadVehicleCategories();
+                loadDriverVehicleTypes();
                 loadDashboardStats();
                 loadCustomers();
                 loadDrivers();
@@ -1047,6 +1047,7 @@
 
                 // Load all data
                 loadInstantVehicles();
+                loadDriverVehicleTypes();
                 loadCustomers();
                 loadDrivers();
                 updateSystemInfo();
@@ -1273,7 +1274,7 @@
             if (!type) return 'غير محدد';
 
             // البحث ديناميكياً في فئات السيارات المجلوبة
-            const found = allVehicleCategories.find(v => String(v.id) === String(type)) || allInstantVehicles.find(v => String(v.id).toLowerCase() === String(type).toLowerCase().trim());
+            const found = allDriverVehicleTypes.find(v => String(v.id) === String(type).toLowerCase().trim()) || allInstantVehicles.find(v => String(v.id).toLowerCase() === String(type).toLowerCase().trim());
             if (found) return found.name_ar || found.name;
 
             // الترجمات الاحتياطية (Fallback)
@@ -1281,7 +1282,9 @@
                 tuktuk: 'ركشة',
                 economy: 'توفير',
                 comfort: 'مريح',
-                vip: 'VIP'
+                vip: 'VIP',
+                minibus: 'شريحة',
+                pickup: 'بوكس دبل كاب'
             };
             return names[type] || type;
         }
@@ -1308,7 +1311,7 @@
             } else if (tabName === 'pending-approvals') {
                 loadPendingDrivers();
             } else if (tabName === 'add-driver') {
-                loadVehicleCategories();
+                loadDriverVehicleTypes();
             } else if (tabName === 'instant-vehicles') {
                 loadInstantVehicles();
             }
@@ -1317,7 +1320,7 @@
         let allPendingDrivers = [];
         async function loadPendingDrivers() {
             try {
-                await loadVehicleCategories();
+                await loadDriverVehicleTypes();
                 const res = await callAdminAPI('list_pending_drivers');
                 allPendingDrivers = res.drivers || [];
                 renderPendingDrivers(allPendingDrivers);
@@ -1379,8 +1382,8 @@
 
                 // Generate options for vehicle types
                 let vehicleOptions = '<option value="">اختر نوع السيارة</option>';
-                allVehicleCategories.forEach(v => {
-                    vehicleOptions += `<option value="${v.id}" ${String(driver.car_type) === String(v.id) ? 'selected' : ''}>${v.name_ar}</option>`;
+                allDriverVehicleTypes.forEach(v => {
+                    vehicleOptions += `<option value="${escapeAdminHtml(v.id)}" ${String(driver.car_type) === String(v.id) ? 'selected' : ''}>${escapeAdminHtml(v.name || v.name_ar || v.id)}</option>`;
                 });
 
                 card.innerHTML = `
@@ -1920,6 +1923,11 @@
                 return;
             }
 
+            if (!allDriverVehicleTypes.some(vehicle => vehicle.id === carType)) {
+                showNotification('فئة السيارة المختارة غير موجودة ضمن فئات الرحلات الفورية المعتمدة', 'error');
+                return;
+            }
+
             // Validate phone number
             if (!isValidSudanesePhone(driverPhone)) {
                 showNotification('الرجاء إدخال رقم واتساب سوداني صحيح', 'error');
@@ -2117,26 +2125,29 @@
             }, 3000);
         }
 
-        // --- Limousine categories: use the same vehicle_categories table as admin-panel.html ---
-        async function loadVehicleCategories() {
+        // --- Driver registration categories: use only the canonical instant-ride settings ---
+        async function loadDriverVehicleTypes() {
             try {
-                const res = await callAdminAPI('get_vehicle_categories');
-                allVehicleCategories = res.categories || [];
+                const res = await callAdminAPI('get_driver_vehicle_types');
+                allDriverVehicleTypes = res.vehicles || [];
                 const select = document.getElementById('car-type');
                 if (select) {
                     const current = select.value;
-                    select.innerHTML = '<option value="">اختر فئة السيارة</option>' + allVehicleCategories.map(category => {
+                    select.innerHTML = '<option value="">اختر فئة السيارة</option>';
+                    allDriverVehicleTypes.forEach(vehicle => {
                         const option = document.createElement('option');
-                        option.value = category.id;
-                        option.textContent = category.name_ar || '';
-                        return option.outerHTML;
-                    }).join('');
-                    if (current && allVehicleCategories.some(category => String(category.id) === String(current))) select.value = current;
+                        option.value = vehicle.id;
+                        option.textContent = vehicle.name || vehicle.name_ar || vehicle.id;
+                        select.appendChild(option);
+                    });
+                    if (current && allDriverVehicleTypes.some(vehicle => vehicle.id === current)) {
+                        select.value = current;
+                    }
                 }
-                return allVehicleCategories;
+                return allDriverVehicleTypes;
             } catch (error) {
-                console.error('Error loading vehicle categories:', error);
-                showNotification('تعذر تحميل فئات السيارات المعتمدة من لوحة الإدارة', 'error');
+                console.error('Error loading driver vehicle types:', error);
+                showNotification('تعذر تحميل فئات الرحلات الفورية المعتمدة', 'error');
                 throw error;
             }
         }
@@ -2277,6 +2288,10 @@
 
             if (!id || !name || !icon || isNaN(base) || isNaN(perKm) || isNaN(travelMultiplier)) {
                 showNotification('الرجاء تعبئة جميع الحقول المطلوبة بشكل صحيح', 'error');
+                return;
+            }
+            if (!/^[a-z][a-z0-9_-]{0,49}$/.test(id)) {
+                showNotification('معرف الفئة يجب أن يبدأ بحرف إنجليزي ويحتوي على حروف أو أرقام أو شرطة فقط', 'error');
                 return;
             }
 
