@@ -12,19 +12,21 @@
   <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <style>
     *{box-sizing:border-box}
-    body{margin:0;padding:22px 14px;background:#f3f7f4;color:#17352c;font-family:'Tajawal',sans-serif;line-height:1.75}
-    main{width:min(100%,500px);margin:auto;background:#fff;border-radius:22px;padding:24px;box-shadow:0 12px 35px #063b3018}
-    header{text-align:center;background:linear-gradient(145deg,#087f55,#063b30);color:#fff;padding:22px 16px;border-radius:18px;margin-bottom:18px}
-    header img{width:65px;height:65px;object-fit:cover;border-radius:16px;margin-bottom:8px}
-    h1{font-size:1.4rem;margin:0 0 5px}header p{margin:0;color:#e0f1e9}
-    .credit{padding:12px;background:#eaf8ef;color:#087f4d;border-radius:13px;font-weight:800;margin-bottom:16px;text-align:center}
-    .credit strong{font-size:1.5rem;margin-inline-start:5px}
-    ul{list-style:none;padding:0;margin:0;display:grid;gap:10px}
-    li{display:flex;gap:11px;align-items:flex-start;padding:12px;border:1px solid #e1ebe5;border-radius:13px}
-    li b{flex:none;width:29px;height:29px;display:grid;place-items:center;border-radius:9px;background:#e8f5ed;color:#087f55}
-    li span{font-size:.94rem}
-    a{display:block;text-align:center;text-decoration:none;background:#087f55;color:white;font-weight:800;padding:14px;border-radius:99px;margin-top:18px}
-    .note{text-align:center;color:#65776f;font-size:.82rem;margin:12px 0 0}
+    body{margin:0;padding:16px 12px;background:#f3f7f4;color:#17352c;font-family:'Tajawal',sans-serif;line-height:1.55}
+    main{width:min(100%,460px);margin:auto;background:#fff;border-radius:20px;padding:17px;box-shadow:0 12px 35px #063b3018}
+    header{text-align:center;background:linear-gradient(145deg,#087f55,#063b30);color:#fff;padding:17px 13px;border-radius:16px;margin-bottom:12px}
+    header img{width:55px;height:55px;object-fit:cover;border-radius:14px;margin-bottom:6px}
+    h1{font-size:1.18rem;margin:0 0 4px}header p{margin:0;color:#e0f1e9;font-size:.85rem}
+    .intro{font-size:.86rem;color:#087f55;font-weight:800;margin:0 0 9px;text-align:center}
+    .credit{padding:9px 10px;background:#eaf8ef;color:#087f4d;border-radius:11px;font-weight:800;margin-bottom:10px;text-align:center;font-size:.86rem}
+    .credit strong{font-size:1.12rem;margin-inline-start:4px}
+    ul{list-style:none;padding:0;margin:0;display:grid;gap:7px}
+    li{display:flex;gap:9px;align-items:flex-start;padding:8px 9px;border:1px solid #e1ebe5;border-radius:11px}
+    li b{flex:none;width:24px;height:24px;display:grid;place-items:center;border-radius:7px;background:#e8f5ed;color:#087f55;font-size:.8rem}
+    li span{font-size:.82rem;line-height:1.45}
+    a{display:block;text-align:center;text-decoration:none;background:#087f55;color:white;font-size:.9rem;font-weight:800;padding:11px;border-radius:99px;margin-top:12px}
+    .note{text-align:center;color:#65776f;font-size:.72rem;margin:7px 0 0}
+    @media(max-height:620px){body{padding-top:8px}main{padding:12px}header{padding:11px;margin-bottom:8px}header img{width:43px;height:43px}ul{gap:5px}li{padding:6px 8px}a{margin-top:8px;padding:9px}}
   </style>
 </head>
 <body>
@@ -32,14 +34,14 @@
   <header>
     <img src="../assets/branding/driver-app-icon.png" alt="شعار تراكا للسائقين">
     <h1>إرشادات سريعة للسائق</h1>
-    <p>فعّل هذه الخيارات بعد تثبيت التطبيق.</p>
+    <p>السائق بعد إكمال التسجيل في التطبيق يحصل على رصيد ترحيبي مجاني 10,000 جنيه</p>
   </header>
-  <div class="credit">رصيد ترحيبي مجاني للسائق الجديد <strong>10,000</strong></div>
+  <p class="intro">بعد التثبيت من المتجر، تأكد من تفعيل الإعدادات التالية:</p>
   <ul>
     <li><b>1</b><span><strong>الظهور أمام التطبيقات الأخرى:</strong> فعّل السماح لظهور نوافذ وتنبيهات الرحلات.</span></li>
     <li><b>2</b><span><strong>الموقع GPS:</strong> اسمح بالوصول إلى الموقع وفعّل خدمة الموقع في الهاتف.</span></li>
     <li><b>3</b><span><strong>الإشعارات:</strong> اسمح للتطبيق بإرسال التنبيهات لتصلك الطلبات فور ورودها.</span></li>
-    <li><b>4</b><span><strong>الصوت:</strong> أوقف الوضع الصامت وارفع صوت التنبيهات.</span></li>
+    <li><b>4</b><span><strong>الصوت:</strong> أوقف الوضع الصامت وارفع مستوى صوت التنبيهات.</span></li>
   </ul>
   <a href="https://play.google.com/store/apps/details?id=com.tracka.drivers.app">تنزيل تطبيق السائقين من Google Play</a>
   <p class="note">قد تختلف أسماء الإعدادات حسب نوع الهاتف.</p>
