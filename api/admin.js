@@ -518,7 +518,7 @@ export default async function handler(req, res) {
                 vehicle_registration_url: vehicle_registration_url,
                 car_photo_url: car_photo_url,
                 plate_photo_url: plate_photo_url,
-                car_type: car_type,
+                car_type: normalizedCarType !== undefined ? normalizedCarType : car_type,
                 balance: balance !== undefined ? parseInt(balance) : undefined,
                 is_approved: is_approved,
                 is_active: is_active
