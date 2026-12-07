@@ -1108,9 +1108,15 @@ export default async function handler(req, res) {
                     p_trip_id: trip?.id || null
                 });
 
-                if (!rpcErr && rpcRes && rpcRes.result === 'commission_refunded') {
-                    commissionRefunded = true;
+                if (rpcErr) throw rpcErr;
+                if (!rpcRes || rpcRes.success !== true ||
+                    !['commission_refunded', 'already_refunded'].includes(rpcRes.result)) {
+                    return res.status(409).json({
+                        success: false,
+                        error: rpcRes?.error || 'تعذر تأكيد إعادة العمولة؛ لم يتم إلغاء الرحلة'
+                    });
                 }
+                commissionRefunded = true;
             }
 
             // 3. Update trip & ride request statuses in DB
