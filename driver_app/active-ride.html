@@ -364,15 +364,7 @@
         async function fetchRideDetails() {
             const { data, error } = await tarhalDB
                 .from('rides')
-                .select(`
-                    *,
-                    passenger:passenger_id (
-                        id,
-                        full_name,
-                        phone,
-                        phone2
-                    )
-                `)
+                .select('id,request_id,passenger_id,driver_id,from_city,to_city,vehicle_category,base_price,final_price,notes,status,accepted_at,completed_at,created_at,updated_at,amount,pickup_lat,pickup_lng,pickup_address,destination_lat,destination_lng,destination_address,distance_km,search_started_at,search_ended_at,driver_accepted,driver_rejected,notification_sent,notification_id,notification_sent_at,driver_accepted_at,driver_rejected_at,estimated_duration_minutes,search_radius_used,drivers_found_count,ride_quality_metrics,started_at,cancelled_at,commission_amount,total_amount,commission_held,commission_held_at,cancellation_reason,alert_opened_by_driver_id')
                 .eq('id', currentRideId)
                 .single();
 
@@ -384,52 +376,53 @@
             if (data) {
                 if (!currentDriverId) currentDriverId = data.driver_id;
 
-                document.getElementById('passenger-name').textContent = data.passenger_name || data.passenger?.full_name || 'عميل';
-                document.getElementById('passenger-avatar').textContent = (data.passenger_name || data.passenger?.full_name || 'ع').charAt(0);
-                
-                // رقم الهاتف الأول
-                const phone1 = data.passenger_phone || data.passenger?.phone || '';
+                const { data: contactData, error: contactError } = await tarhalDB.rpc(
+                    'get_active_internal_ride_contacts',
+                    { p_ride_id: currentRideId }
+                );
+                const passenger = !contactError && contactData?.ok ? contactData.passenger : null;
+                const rideForUI = {
+                    ...data,
+                    passenger: passenger ? {
+                        id: passenger.id,
+                        full_name: passenger.name,
+                        phone: passenger.phone,
+                        phone2: passenger.phone2
+                    } : null
+                };
+
+                const passengerName = passenger?.name || 'عميل';
+                document.getElementById('passenger-name').textContent = passengerName;
+                document.getElementById('passenger-avatar').textContent = passengerName.charAt(0);
+
+                const phone1 = passenger?.phone || '';
                 document.getElementById('passenger-phone').textContent = phone1;
-                
-                // إعداد زر الاتصال الأول
-                if (phone1) {
-                    document.getElementById('call-btn-1').href = `tel:${phone1}`;
-                }
-                
-                // رقم الهاتف الثاني
-                const phone2 = data.passenger?.phone2 || '';
-                
-                // إعداد زر الاتصال الثاني
+                if (phone1) document.getElementById('call-btn-1').href = `tel:${phone1}`;
+
+                const phone2 = passenger?.phone2 || '';
                 if (phone2) {
                     document.getElementById('call-btn-2').href = `tel:${phone2}`;
                 } else if (phone1) {
-                    // إذا لم يوجد phone2 استخدم phone1 كخيار ثاني
                     document.getElementById('call-btn-2').href = `tel:${phone1}`;
                 }
-                
+
                 document.getElementById('ride-distance').textContent = `${data.distance_km || 0} كم`;
                 document.getElementById('ride-amount').textContent = data.amount || 0;
 
                 updateUIStatus(data.status);
-                
-                currentRideData = data;
+                currentRideData = rideForUI;
 
-                // رسم المسار فوراً
                 if (data.pickup_lat && data.pickup_lng && data.destination_lat && data.destination_lng) {
                     drawRoute(data);
                 }
 
                 if (currentDriverId) {
-                    // الاشتراك في تحديثات موقع السائق
                     subscribeToDriverLocation(currentDriverId);
-                    // بدء بث الموقع
                     startLocationBroadcasting();
-                    // جلب آخر موقع معروف للسائق
                     fetchDriverCurrentLocation();
                 }
-                
-                // حفظ بيانات الرحلة في localStorage
-                saveRideToLocalStorage(data);
+
+                saveRideToLocalStorage(rideForUI);
             }
         }
 
