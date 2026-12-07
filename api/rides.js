@@ -375,7 +375,7 @@ export default async function handler(req, res) {
 
         // --- 5. CANCEL BY PASSENGER (WITH STRICT RPC INTEGRATION & ROLE VERIFICATION) ---
         if (action === 'cancel_by_passenger') {
-            const { rideId } = req.body;
+            const { rideId, driverRequested } = req.body;
 
             if (!rideId) {
                 return res.status(400).json({ success: false, error: 'rideId is required' });
@@ -417,10 +417,66 @@ export default async function handler(req, res) {
                 return res.status(400).json({ success: false, error: rpcError.message });
             }
 
+            let driverReportLogged = false;
+            let driverTemporarilyBanned = false;
+            if (driverRequested === true && rideData.driver_id) {
+                const violationType = 'driver_requested_passenger_cancellation';
+                const description = `بلاغ راكب: طلب السائق إلغاء الرحلة الداخلية ${rideId}`;
+
+                const { count: previousReports, error: countError } = await supabase
+                    .from('driver_violations')
+                    .select('id', { count: 'exact', head: true })
+                    .eq('driver_id', rideData.driver_id)
+                    .eq('violation_type', violationType);
+                if (!countError) {
+                    const { data: duplicate } = await supabase
+                        .from('driver_violations')
+                        .select('id')
+                        .eq('driver_id', rideData.driver_id)
+                        .eq('violation_type', violationType)
+                        .eq('description', description)
+                        .limit(1)
+                        .maybeSingle();
+
+                    if (!duplicate) {
+                        const { error: reportError } = await supabase
+                            .from('driver_violations')
+                            .insert({
+                                driver_id: rideData.driver_id,
+                                trip_id: null,
+                                violation_type: violationType,
+                                description,
+                                penalty_amount: 0,
+                                penalty_applied: false
+                            });
+
+                        if (!reportError) {
+                            driverReportLogged = true;
+                            if ((previousReports || 0) >= 1) {
+                                const banUntil = new Date(serverTime.getTime() + 24 * 60 * 60 * 1000).toISOString();
+                                const { error: banError } = await supabase
+                                    .from('drivers')
+                                    .update({
+                                        is_banned: true,
+                                        ban_reason: 'تكرار بلاغات طلب السائق من الراكب إلغاء الرحلة',
+                                        ban_until: banUntil
+                                    })
+                                    .eq('id', rideData.driver_id);
+                                driverTemporarilyBanned = !banError;
+                            }
+                        }
+                    } else {
+                        driverReportLogged = true;
+                    }
+                }
+            }
+
             return res.status(200).json({
                 success: true,
                 finalStatus: 'cancelled_by_customer',
-                cancellationReason: 'إلغاء الراكب'
+                cancellationReason: 'إلغاء الراكب',
+                driverReportLogged,
+                driverTemporarilyBanned
             });
         }
 
