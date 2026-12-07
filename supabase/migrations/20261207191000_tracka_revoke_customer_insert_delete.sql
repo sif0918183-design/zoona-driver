@@ -1,0 +1,2 @@
+REVOKE INSERT, DELETE, TRUNCATE, REFERENCES, TRIGGER
+ON TABLE public.customers FROM PUBLIC, anon, authenticated;
