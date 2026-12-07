@@ -3000,17 +3000,7 @@
                 const result = await adminApiCall('list_travel_requests', { limit: 50 });
                 const rides = result.requests || [];
 
-                if (rides) {
-                    // Fetch counts for each
-                    for (let ride of rides) {
-                        const { count } = await adminSupabase
-                            .from('ride_driver_acceptances')
-                            .select('*', { count: 'exact', head: true })
-                            .eq('ride_id', ride.id);
-                        ride.accepted_count = count || 0;
-                    }
-                    displayMultiDriverRides(rides);
-                }
+                displayMultiDriverRides(rides);
             } catch (error) {
                 console.error('Error loading multi-driver rides:', error);
             }
@@ -3041,43 +3031,30 @@
 
         async function viewRideAcceptances(rideId) {
             try {
-                const { data: acceptances, error } = await adminSupabase
-                    .from('ride_driver_acceptances')
-                    .select(`
-                        id,
-                        driver_id,
-                        status,
-                        accepted_at,
-                        drivers (
-                            full_name,
-                            phone
-                        )
-                    `)
-                    .eq('ride_id', rideId);
-
-                if (!error && acceptances) {
-                    const container = document.getElementById('ride-acceptances-table');
-                    container.innerHTML = '';
-                    acceptances.forEach(acc => {
-                        const row = document.createElement('tr');
-                        row.innerHTML = `
-                            <td>${acc.drivers.full_name}</td>
-                            <td>${acc.drivers.phone}</td>
-                            <td><span class="badge badge-info">${acc.status}</span></td>
-                            <td>${formatDateShort(acc.accepted_at)}</td>
-                            <td>
-                                <button class="btn btn-outline btn-sm" onclick="viewDriverDetails('${acc.driver_id}')">
-                                    <i class="ph-light ph-user-circle"></i>
-                                </button>
-                            </td>
-                        `;
-                        container.appendChild(row);
-                    });
-                    document.getElementById('acceptances-count').textContent = `${acceptances.length} سائق`;
-                    document.getElementById('ride-acceptances-modal').classList.remove('hidden');
-                }
+                const result = await adminApiCall('get_ride_acceptances', { rideId });
+                const acceptances = result.acceptances || [];
+                const container = document.getElementById('ride-acceptances-table');
+                container.innerHTML = '';
+                acceptances.forEach(acc => {
+                    const row = document.createElement('tr');
+                    row.innerHTML = `
+                        <td>${acc.drivers?.full_name || 'سائق تراكا'}</td>
+                        <td>${acc.drivers?.phone || '—'}</td>
+                        <td><span class="badge badge-info">${acc.status}</span></td>
+                        <td>${formatDateShort(acc.accepted_at)}</td>
+                        <td>
+                            <button class="btn btn-outline btn-sm" onclick="viewDriverDetails('${acc.driver_id}')">
+                                <i class="ph-light ph-user-circle"></i>
+                            </button>
+                        </td>
+                    `;
+                    container.appendChild(row);
+                });
+                document.getElementById('acceptances-count').textContent = `${acceptances.length} سائق`;
+                document.getElementById('ride-acceptances-modal').classList.remove('hidden');
             } catch (error) {
                 console.error('Error loading acceptances:', error);
+                showNotification('تعذر تحميل قائمة السائقين المقبولين', 'error');
             }
         }
 
@@ -4718,19 +4695,6 @@
                 displayComplaintsTable(allComplaints);
             } catch (err) {
                 console.error('Error loading complaints:', err);
-                try {
-                    const { data, error } = await adminSupabase
-                        .from('complaints')
-                        .select('*')
-                        .order('created_at', { ascending: false })
-                        .limit(150);
-                    if (!error && data) {
-                        allComplaints = data;
-                        updateComplaintsStats();
-                        displayComplaintsTable(allComplaints);
-                        return;
-                    }
-                } catch(e) {}
                 showNotification('فشل تحميل الشكاوى: ' + err.message, 'error');
             }
         }
