@@ -2753,7 +2753,7 @@
         }
     }
 
-    function declineRide() {
+    async function declineRide() {
         const data = window.currentIncomingRide;
 
         document.getElementById('incoming-ride-modal').classList.add('hidden');
@@ -2763,10 +2763,32 @@
         }
         if (window.soundManager) window.soundManager.stopRideRequestSound();
 
-        showNotification('تم رفض الرحلة', 'info');
-
-        if (data && data.ride_id) {
-            tarhalDB.from('rides').update({ driver_rejected: true }).eq('id', data.ride_id);
+        if (data && data.ride_id && currentDriver && currentDriver.id) {
+            try {
+                const sessionToken = localStorage.getItem('session_token') || localStorage.getItem('tarhal_session_token') || '';
+                const response = await fetch('/api/rides', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': sessionToken ? `Bearer ${sessionToken}` : ''
+                    },
+                    body: JSON.stringify({
+                        action: 'reject',
+                        rideId: data.ride_id,
+                        driverId: currentDriver.id
+                    })
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) {
+                    throw new Error(result.error || 'تعذر تسجيل رفض الرحلة');
+                }
+                showNotification('تم رفض الرحلة', 'info');
+            } catch (error) {
+                console.error('Decline ride error:', error);
+                showNotification('تعذر تسجيل رفض الرحلة. يرجى المحاولة مجدداً', 'error');
+            }
+        } else {
+            showNotification('تم رفض الرحلة', 'info');
         }
     }
 
