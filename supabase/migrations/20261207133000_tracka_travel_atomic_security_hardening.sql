@@ -333,7 +333,7 @@ BEGIN
         IF coalesce((v_commission_result->>'success')::boolean, false) IS NOT TRUE THEN
             RAISE EXCEPTION 'فشل حجز عمولة السفر: %', coalesce(v_commission_result->>'error', 'unknown');
         END IF;
-        v_commission_status := coalesce(v_commission_result->>'result', 'pending');
+        IF v_commission_result->>'result' = 'commission_held' THEN v_commission_status := 'held'; ELSE v_commission_status := coalesce(v_commission_result->>'result', 'pending'); END IF;
         v_grace_until := nullif(v_commission_result->>'graceUntil', '')::timestamptz;
         v_contacts := coalesce((v_commission_result->>'contactsRevealed')::boolean, false);
     END IF;
