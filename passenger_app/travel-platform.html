@@ -1585,10 +1585,7 @@ async function showActiveTripModal(trip) {
         } catch (e) {
             console.error('Failed to fetch passenger details from secure API:', e);
         }
-        if (!passengerInfo) {
-            const {data} = await travelSupabase.from('customers').select('full_name,phone,phone2').eq('id',trip.passenger_id).single();
-            passengerInfo = data;
-        }
+        // Do not fall back to direct customer-table reads; the API is commission-gated.
     }
 
     // Populate modal
