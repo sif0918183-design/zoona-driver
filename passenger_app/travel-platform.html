@@ -1547,11 +1547,22 @@ async function showActiveTripModal(trip) {
         rideReq = data;
     }
 
-    // Fetch driver info
+    // Load only the driver's public profile first; reveal contact only after commission authorization.
     let driverInfo = null, passengerInfo = null;
     if (trip.driver_id) {
-        const {data} = await travelSupabase.from('drivers').select('full_name,phone,whatsapp_number,car_type,car_model').eq('id',trip.driver_id).single();
-        driverInfo = data;
+        const { data: profiles, error: profileError } = await travelSupabase.rpc(
+            'get_public_driver_profiles',
+            { p_driver_ids: [trip.driver_id] }
+        );
+        if (!profileError && profiles?.length) driverInfo = profiles[0];
+
+        const { data: contactData, error: contactError } = await travelSupabase.rpc(
+            'get_travel_trip_contact_details',
+            { p_trip_id: trip.id }
+        );
+        if (!contactError && contactData?.ok && contactData.driver) {
+            driverInfo = { ...(driverInfo || {}), ...contactData.driver };
+        }
     }
     if (trip.passenger_id) {
         try {
