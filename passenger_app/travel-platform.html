@@ -1636,7 +1636,6 @@ async function showActiveTripModal(trip) {
         const driverPhones = [];
         if (driverInfo?.phone) driverPhones.push(driverInfo.phone);
         if (driverInfo?.whatsapp_number) driverPhones.push(driverInfo.whatsapp_number);
-        if (driverPhones.length === 0 && rideReq?.driver_phone) driverPhones.push(rideReq.driver_phone);
 
         if (driverPhones.length > 0) {
             driverPhones.forEach(ph => {
@@ -1651,7 +1650,7 @@ async function showActiveTripModal(trip) {
 
         document.getElementById('atp-contact-name').textContent = driverInfo
             ? `${driverInfo.full_name} | ${driverInfo.car_type || ''} ${driverInfo.car_model || ''}`
-            : (rideReq?.driver_name || '—');
+            : (driverInfo?.full_name || 'سائق تراكا');
         document.getElementById('atp-commission-box').style.display = 'none';
         renderPassengerTripActions(trip);
     } else {
@@ -1662,7 +1661,6 @@ async function showActiveTripModal(trip) {
         const passengerPhones = [];
         if (passengerInfo?.phone) passengerPhones.push(passengerInfo.phone);
         if (passengerInfo?.phone2) passengerPhones.push(passengerInfo.phone2);
-        if (passengerPhones.length === 0 && rideReq?.passenger_phone) passengerPhones.push(rideReq.passenger_phone);
 
         // Filter empty/duplicate values
         const uniquePhones = [...new Set(passengerPhones)].filter(Boolean);
@@ -1679,7 +1677,7 @@ async function showActiveTripModal(trip) {
             phonesContainer.innerHTML = '<div class="contact-phone-row"><span class="contact-phone-val">—</span></div>';
         }
 
-        document.getElementById('atp-contact-name').textContent = passengerInfo?.full_name || rideReq?.passenger_name || '—';
+        document.getElementById('atp-contact-name').textContent = passengerInfo?.full_name || 'راكب تراكا';
 
         // Commission preview
         const price = trip.final_price || 0;
