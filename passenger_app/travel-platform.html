@@ -3135,13 +3135,19 @@ async function loadAvailableRides() {
             const rideRank = getCategoryRank(req.vehicle_category);
             if (rideRank > driverRank) continue;
 
-            const {data:acceptances} = await travelSupabase
-                .from('ride_driver_acceptances').select('id,driver_id').eq('ride_id',req.id).eq('status','accepted');
+            const { data: acceptanceSummary, error: acceptanceSummaryError } = await travelSupabase.rpc(
+                'get_ride_acceptance_summary',
+                { p_ride_id: req.id }
+            );
+            if (acceptanceSummaryError) {
+                console.warn('تعذر جلب ملخص قبول السائقين:', acceptanceSummaryError);
+                continue;
+            }
 
-            const alreadyAccepted = acceptances?.some(a => a.driver_id === currentUser.id);
+            const alreadyAccepted = acceptanceSummary?.my_status === 'accepted';
             const isSelected = req.driver_id === currentUser.id;
 
-            if (!alreadyAccepted && !isSelected && (acceptances?.length || 0) < MAX_DRIVERS_PER_RIDE) {
+            if (!alreadyAccepted && !isSelected && (acceptanceSummary?.accepted_count || 0) < MAX_DRIVERS_PER_RIDE) {
                 filtered.push({...req, accepted_count: acceptances?.length || 0});
             }
         }
@@ -3233,28 +3239,31 @@ async function driverAcceptsRide(rideId) {
         }
 
         // Check max drivers
-        const {data:existing} = await travelSupabase.from('ride_driver_acceptances').select('id,driver_id').eq('ride_id',rideId).eq('status','accepted');
-        if (existing && existing.length >= MAX_DRIVERS_PER_RIDE) {
-            showNotification(`وصل الحد الأقصى (${MAX_DRIVERS_PER_RIDE}) من السائقين`, 'warning');
-            return;
+        const token = localStorage.getItem('tarhal_session_token') || localStorage.getItem('session_token') || '';
+        const response = await fetch('/api/travel-platform', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': token ? `Bearer ${token}` : ''
+            },
+            body: JSON.stringify({
+                action: 'driver_accept',
+                rideId,
+                driverId: currentUser.id
+            })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            throw new Error(result.error || 'تعذر قبول طلب الرحلة');
         }
 
-        // Check already accepted
-        const alreadyAcc = existing?.find(a => a.driver_id === currentUser.id);
-        if (alreadyAcc) {
-            showNotification('لقد قبلت هذه الرحلة مسبقاً', 'info');
-            return;
+        if (result.currentAcceptedCount) {
+            sendTravelPush({ type: 'DRIVER_OFFER', rideId });
+            showNotification(`تم قبول الرحلة! أنت السائق رقم ${result.currentAcceptedCount}`, 'success');
+        } else {
+            showNotification(result.message || 'لقد قبلت هذه الرحلة مسبقاً', 'info');
         }
-
-        // Check if already selected as driver
-        const {data:rideReq} = await travelSupabase.from('ride_requests').select('driver_id,status').eq('id',rideId).single();
-        if (rideReq?.driver_id === currentUser.id) {
-            showNotification('تم اختيارك مسبقاً لهذه الرحلة', 'info');
-            return;
-        }
-        if (rideReq?.status !== 'pending') {
-            showNotification('هذه الرحلة لم تعد متاحة', 'warning');
-            await loadAvailableRides();
+        await loadAvailableRides();
             return;
         }
 
