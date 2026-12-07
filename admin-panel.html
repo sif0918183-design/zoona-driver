@@ -2923,25 +2923,15 @@
 
         async function loadLowBalanceDrivers() {
             try {
-                const { data: drivers, error } = await adminSupabase
-                    .from('drivers')
-                    .select(`
-                        id,
-                        full_name,
-                        phone,
-                        balance,
-                        is_active,
-                        last_balance_alert
-                    `)
-                    .lte('balance', 10000)
-                    .order('balance', { ascending: true })
-                    .limit(50);
+                const result = await adminApiCall('list_drivers');
+                const drivers = (result.drivers || [])
+                    .filter(driver => Number(driver.balance || 0) <= 10000)
+                    .sort((a, b) => Number(a.balance || 0) - Number(b.balance || 0))
+                    .slice(0, 50);
 
-                if (!error && drivers) {
-                    displayLowBalanceDrivers(drivers);
-                    const lowBalanceCounter = document.getElementById('low-balance-drivers');
-                    if (lowBalanceCounter) lowBalanceCounter.textContent = drivers.length;
-                }
+                displayLowBalanceDrivers(drivers);
+                const lowBalanceCounter = document.getElementById('low-balance-drivers');
+                if (lowBalanceCounter) lowBalanceCounter.textContent = drivers.length;
             } catch (error) {
                 console.error('Error loading low balance drivers:', error);
             }
@@ -3018,21 +3008,10 @@
 
         async function loadMultiDriverRides() {
             try {
-                const { data: rides, error } = await adminSupabase
-                    .from('ride_requests')
-                    .select(`
-                        id,
-                        passenger_name,
-                        from_city,
-                        to_city,
-                        estimated_price,
-                        status,
-                        created_at
-                    `)
-                    .order('created_at', { ascending: false })
-                    .limit(50);
+                const result = await adminApiCall('list_travel_requests', { limit: 50 });
+                const rides = result.requests || [];
 
-                if (!error && rides) {
+                if (rides) {
                     // Fetch counts for each
                     for (let ride of rides) {
                         const { count } = await adminSupabase
@@ -3153,12 +3132,10 @@
             if (!select) return;
 
             try {
-                const { data: drivers, error } = await adminSupabase
-                    .from('drivers')
-                    .select('id, full_name, phone, balance')
-                    .order('full_name');
+                const result = await adminApiCall('list_drivers');
+                const drivers = (result.drivers || []).sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || '')));
 
-                if (!error && drivers) {
+                if (drivers) {
                     select.innerHTML = '<option value="">اختر السائق</option>';
                     drivers.forEach(driver => {
                         const option = document.createElement('option');
@@ -3251,7 +3228,7 @@
                     adminSupabase.from('rides').select('*').order('created_at', { ascending: false }),
                     adminSupabase.from('vehicle_categories').select('*').order('sort_order', { ascending: true }),
                     adminSupabase.from('cities').select('name_ar'),
-                    adminSupabase.from('ride_requests').select('*').order('created_at', { ascending: false })
+                    adminApiCall('list_travel_requests', { limit: 1000 })
                 ]);
 
                 // Handle results
@@ -3262,8 +3239,8 @@
                 if (!citiesRes.error) cities = citiesRes.data.map(c => c.name_ar) || [];
                 
                 // Combine rides and ride_requests
-                if (!requestsRes.error && requestsRes.data) {
-                    const formattedRequests = requestsRes.data.map(req => ({
+                if (requestsRes.success && requestsRes.requests) {
+                    const formattedRequests = requestsRes.requests.map(req => ({
                         id: 'req_' + req.id,
                         passenger_name: req.passenger_name || 'راكب',
                         driver_name: req.driver_name || null,
