@@ -307,36 +307,53 @@ export default async function handler(req, res) {
                 return res.status(403).json({ success: false, error: 'غير مصرح: لا يمكنك تحديث الحالة باسم سائق آخر' });
             }
 
-            // التحقق من أن السائق هو المعين للرحلة فعلياً
-            const { data: ride } = await supabase
-                .from('rides')
-                .select('driver_id')
-                .eq('id', rideId)
-                .single();
+            // لا يسمح هذا المسار إلا بانتقالات التشغيل غير المالية.
+            // إكمال الرحلة يمر حصراً عبر action=complete لتسوية العمولة.
+            if (!['arrived', 'ongoing'].includes(status)) {
+                return res.status(400).json({ success: false, error: 'حالة الرحلة المطلوبة غير مسموح بها' });
+            }
 
-            if (!ride || ride.driver_id !== session.id) {
+            const { data: ride, error: rideError } = await supabase
+                .from('rides')
+                .select('id, driver_id, status')
+                .eq('id', rideId)
+                .maybeSingle();
+
+            if (rideError) throw rideError;
+            if (!ride || String(ride.driver_id) !== String(session.id)) {
                 return res.status(403).json({ success: false, error: 'غير مصرح بتحديث حالة هذه الرحلة' });
+            }
+
+            const allowedNextStatus = {
+                accepted: 'arrived',
+                arrived: 'ongoing'
+            };
+            if (allowedNextStatus[ride.status] !== status) {
+                return res.status(409).json({ success: false, error: 'انتقال حالة الرحلة غير صالح أو تغيرت حالتها؛ أعد تحميل الرحلة' });
             }
 
             const updatePayload = {
                 status,
                 updated_at: new Date().toISOString()
             };
-
             if (status === 'ongoing') {
                 updatePayload.started_at = new Date().toISOString();
-            } else if (status === 'completed') {
-                updatePayload.completed_at = new Date().toISOString();
             }
 
+            // Compare-and-set يمنع سباق تحديث الحالة من أكثر من طلب متزامن.
             const { data, error } = await supabase
                 .from('rides')
                 .update(updatePayload)
                 .eq('id', rideId)
+                .eq('driver_id', session.id)
+                .eq('status', ride.status)
                 .select()
-                .single();
+                .maybeSingle();
 
             if (error) throw error;
+            if (!data) {
+                return res.status(409).json({ success: false, error: 'تغيرت حالة الرحلة بالتزامن؛ أعد تحميل الصفحة' });
+            }
 
             return res.status(200).json({ success: true, ride: data });
         }
