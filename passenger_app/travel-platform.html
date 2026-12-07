@@ -1149,7 +1149,7 @@
 // ============================================
 // GLOBAL CONFIG
 // ============================================
-const travelToken = localStorage.getItem('session_token');
+const travelToken = localStorage.getItem('tarhal_session_token') || localStorage.getItem('session_token');
 const travelSupabase = supabase.createClient(window.SB_URL, window.SB_KEY, {
     global: {
         headers: {
