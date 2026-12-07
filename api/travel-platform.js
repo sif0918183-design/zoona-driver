@@ -1245,11 +1245,13 @@ export default async function handler(req, res) {
                 p_trip_id: tripId || null
             });
 
-            if (!rpcErr && rpcRes) {
-                penaltyCharged = rpcRes.amount || 0;
+            if (rpcErr) throw rpcErr;
+            if (!rpcRes || rpcRes.success !== true) {
+                return res.status(409).json({ success: false, error: rpcRes?.error || 'تعذر تطبيق الغرامة؛ لم يتم إلغاء الرحلة' });
             }
+            penaltyCharged = rpcRes.amount || 0;
 
-            // Update travel trip
+            // لا نغير حالة الرحلة إلا بعد نجاح المعاملة المالية، وبمعرف السائق الموثق.
             const { data: trip, error: tripErr } = await supabase
                 .from('travel_trips')
                 .update({
@@ -1263,19 +1265,24 @@ export default async function handler(req, res) {
                     updated_at: serverTime.toISOString()
                 })
                 .eq('id', tripId)
+                .eq('driver_id', session.id)
+                .in('status', ['driver_selected', 'in_progress'])
                 .select()
                 .maybeSingle();
 
-            if (targetRideReqId) {
-                await supabase
-                    .from('ride_requests')
-                    .update({
-                        status: 'cancelled',
-                        commission_status: 'forfeited',
-                        updated_at: serverTime.toISOString()
-                    })
-                    .eq('id', targetRideReqId);
-            }
+            if (tripErr) throw tripErr;
+            if (!trip) return res.status(409).json({ success: false, error: 'تغيرت حالة الرحلة؛ أعد تحميلها' });
+
+            const { error: requestUpdateError } = await supabase
+                .from('ride_requests')
+                .update({
+                    status: 'cancelled',
+                    commission_status: 'forfeited',
+                    updated_at: serverTime.toISOString()
+                })
+                .eq('id', targetRideReqId)
+                .eq('driver_id', session.id);
+            if (requestUpdateError) throw requestUpdateError;
 
             // Log driver violation
             await supabase
