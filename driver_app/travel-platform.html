@@ -2619,6 +2619,12 @@ document.getElementById('ride-request-form')?.addEventListener('submit', async f
         return;
     }
 
+    let hour24 = parseInt(travelHour, 10);
+    if (travelPeriod === 'مساءً' && hour24 < 12) hour24 += 12;
+    if (travelPeriod === 'صباحاً' && hour24 === 12) hour24 = 0;
+    const pad = n => String(n).padStart(2, '0');
+    const departureISO = `2026-${pad(travelMonth)}-${pad(travelDay)}T${pad(hour24)}:${pad(travelMinute)}:00+02:00`;
+
     const finalPrice = Math.round((route.base_price_eco || 30000) * cat.price_multiplier);
     const btn = document.getElementById('submit-ride-btn');
     btn.disabled = true;
@@ -2636,25 +2642,26 @@ document.getElementById('ride-request-form')?.addEventListener('submit', async f
             luggage: travelLuggage,
             additional_notes: notes
         };
-        const notesJson = JSON.stringify(notesObj);
-
-        const rideData = {
-            customer_id: currentUser.id,
-            passenger_name: currentUser.full_name,
-            passenger_phone: currentUser.phone,
-            from_city: fromCity,
-            to_city: toCity,
-            vehicle_category: cat.name_ar || cat.name,
-            estimated_price: finalPrice,
-            notes: notesJson,
-            status: 'pending',
-            created_at: new Date().toISOString()
-        };
-
-        const {data, error} = await travelSupabase.from('ride_requests').insert([rideData]).select().single();
-        if (error) throw error;
-
-        if (data?.id) await syncPassengerIdFromWhatsApp(data.id, currentUser.phone);
+        const token = localStorage.getItem('tarhal_session_token') || localStorage.getItem('session_token') || '';
+        const response = await fetch('/api/travel-platform', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': token ? `Bearer ${token}` : ''
+            },
+            body: JSON.stringify({
+                action: 'create_ride_request',
+                passengerId: currentUser.id,
+                fromCity,
+                toCity,
+                vehicleCategory: cat.name_ar || cat.name,
+                estimatedPrice: finalPrice,
+                notes: notesObj,
+                departureTime: departureISO
+            })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || 'فشل إنشاء طلب الرحلة');
 
         showNotification('تم نشر طلب الرحلة بنجاح!', 'success');
         this.reset();
@@ -2671,22 +2678,6 @@ document.getElementById('ride-request-form')?.addEventListener('submit', async f
         btn.innerHTML = '<i class="ph-light ph-paper-plane-tilt"></i> نشر طلب الرحلة';
     }
 });
-
-// ============================================
-// SYNC PASSENGER ID (preserved as-is)
-// ============================================
-async function syncPassengerIdFromWhatsApp(rideId, whatsappNumber) {
-    try {
-        const {data:customerData, error:fetchError} = await travelSupabase
-            .from('customers').select('id').eq('phone', whatsappNumber).single();
-        if (fetchError) return;
-        if (customerData && customerData.id) {
-            await travelSupabase.from('ride_requests').update({customer_id: customerData.id}).eq('id', rideId);
-        }
-    } catch(err) {
-        console.error('Error in syncPassengerIdFromWhatsApp:', err);
-    }
-}
 
 // ============================================
 // PASSENGER RIDES
@@ -2843,12 +2834,19 @@ async function showDriverOffers(rideId) {
         const {data:rideRequest} = await travelSupabase.from('ride_requests').select('status,driver_id').eq('id',rideId).single();
         const {data:acceptances, error} = await travelSupabase
             .from('ride_driver_acceptances')
-            .select(`id,driver_id,status,accepted_at,drivers(id,full_name,car_type,car_model,car_color,rating)`)
+            .select('id,driver_id,status,accepted_at')
             .eq('ride_id', rideId)
             .in('status', ['accepted','selected'])
             .order('accepted_at', {ascending:true});
 
         if (error) throw error;
+
+        const acceptedDriverIds = [...new Set((acceptances || []).map(a => a.driver_id).filter(Boolean))];
+        const { data: profiles, error: profilesError } = acceptedDriverIds.length
+            ? await travelSupabase.rpc('get_public_driver_profiles', { p_driver_ids: acceptedDriverIds })
+            : { data: [], error: null };
+        if (profilesError) console.warn('تعذر تحميل الملفات العامة للسائقين:', profilesError);
+        const publicDriverMap = Object.fromEntries((profiles || []).map(d => [d.id, d]));
 
         const container = document.getElementById('driver-offers-list');
         container.innerHTML = '';
@@ -2858,7 +2856,7 @@ async function showDriverOffers(rideId) {
         } else {
             let idx = 1;
             acceptances.forEach(acc => {
-                const driver = acc.drivers || {};
+                const driver = publicDriverMap[acc.driver_id] || {};
                 const isFinal = (rideRequest?.status === 'driver_selected') && rideRequest.driver_id === acc.driver_id;
                 const label = isFinal ? (driver.full_name || 'سائق تراكا') : `سائق تراكا (${idx++})`;
                 const carColorStr = driver.car_color ? ` | لون السيارة: ${driver.car_color}` : '';
@@ -4082,11 +4080,25 @@ function updateChatBadge(chats) {
 async function cancelRide(rideId) {
     if (!confirm('هل أنت متأكد من إلغاء هذه الرحلة؟')) return;
     try {
-        await travelSupabase.from('ride_requests').update({status:'cancelled'}).eq('id',rideId);
+        const token = localStorage.getItem('tarhal_session_token') || localStorage.getItem('session_token') || '';
+        const response = await fetch('/api/travel-platform', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': token ? `Bearer ${token}` : ''
+            },
+            body: JSON.stringify({
+                action: 'passenger_cancel',
+                tripId: rideId,
+                reason: 'إلغاء من الراكب عبر قائمة الرحلات'
+            })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || 'فشل إلغاء الرحلة');
         showNotification('تم إلغاء الرحلة بنجاح', 'success');
         await loadPassengerRides();
     } catch(err) {
-        showNotification('خطأ في إلغاء الرحلة', 'error');
+        showNotification('خطأ في إلغاء الرحلة: ' + err.message, 'error');
     }
 }
 
