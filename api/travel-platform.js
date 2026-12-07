@@ -934,6 +934,9 @@ export default async function handler(req, res) {
             if (trip.status === 'in_progress') {
                 return res.status(200).json({ success: true, alreadyStarted: true });
             }
+            if (!['driver_selected', 'confirmed'].includes(trip.status)) {
+                return res.status(409).json({ success: false, error: 'حالة الرحلة لا تسمح بتأكيد الوصول' });
+            }
 
             const arrivalTime = serverTime.toISOString();
             const { data: updatedTrip, error: updateTripError } = await supabase
@@ -946,18 +949,25 @@ export default async function handler(req, res) {
                 })
                 .eq('id', tripId)
                 .eq('driver_id', session.id)
+                .in('status', ['driver_selected', 'confirmed'])
                 .select('id, status, ride_request_id')
                 .maybeSingle();
             if (updateTripError) throw updateTripError;
             if (!updatedTrip) return res.status(409).json({ success: false, error: 'تغيرت حالة الرحلة؛ يرجى تحديث الصفحة' });
 
             if (trip.ride_request_id) {
-                const { error: requestError } = await supabase
+                const { data: updatedRequest, error: requestError } = await supabase
                     .from('ride_requests')
                     .update({ status: 'in_progress', updated_at: arrivalTime })
                     .eq('id', trip.ride_request_id)
-                    .eq('driver_id', session.id);
+                    .eq('driver_id', session.id)
+                    .in('status', ['driver_selected', 'confirmed'])
+                    .select('id')
+                    .maybeSingle();
                 if (requestError) throw requestError;
+                if (!updatedRequest) {
+                    return res.status(409).json({ success: false, error: 'تغيرت حالة طلب الرحلة؛ يرجى تحديث الصفحة' });
+                }
             }
             return res.status(200).json({ success: true, trip: updatedTrip });
         }
