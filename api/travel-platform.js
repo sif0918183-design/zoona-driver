@@ -714,14 +714,21 @@ export default async function handler(req, res) {
             }
 
             // Get driver details
-            const { data: driver } = await supabase
+            const { data: driver, error: driverLookupError } = await supabase
                 .from('drivers')
-                .select('full_name, phone, car_type, car_model, balance')
+                .select('full_name, phone, car_type, car_model, balance, is_active, is_approved, is_banned, ban_until')
                 .eq('id', driverId)
                 .single();
 
-            if (!driver) {
+            if (driverLookupError || !driver) {
                 return res.status(400).json({ success: false, error: 'السائق المطلوب غير موجود' });
+            }
+            if (!driver.is_active || !driver.is_approved ||
+                (driver.is_banned && (!driver.ban_until || new Date(driver.ban_until) > serverTime))) {
+                return res.status(409).json({ success: false, error: 'السائق لم يعد مؤهلاً لاستلام الرحلة' });
+            }
+            if (await hasActiveLimousineContract(driverId, 'driver')) {
+                return res.status(409).json({ success: false, error: 'السائق مرتبط حالياً بعقد ليموزين ولا يمكن اختياره لرحلة سفرية' });
             }
 
             // Get ride request details
