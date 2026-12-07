@@ -2100,14 +2100,7 @@ async function driverCancelsTrip(tripId, reason) {
         });
 
         // Log violation
-        try {
-            await travelSupabase.from('driver_violations').insert([{
-                driver_id: currentUser.id,
-                trip_id: tripId,
-                violation_type: 'driver_cancelled_after_contact',
-                description: reason || 'إلغاء من السائق مع خصم غرامة'
-            }]);
-        } catch(ve) { console.warn('Could not log violation:', ve); }
+        // The server-side driver_cancel action records the violation atomically.
 
         localStorage.removeItem('tarhal_active_trip_id');
         closeActiveTripModal();
