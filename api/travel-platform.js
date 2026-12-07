@@ -766,7 +766,7 @@ export default async function handler(req, res) {
                     status: 'driver_selected',
                     driver_id: driverId,
                     driver_name: driver.full_name,
-                    driver_phone: driver.phone,
+                    driver_phone: null,
                     updated_at: serverTime.toISOString()
                 })
                 .eq('id', rideId);
@@ -862,7 +862,8 @@ export default async function handler(req, res) {
                 .update({
                     commission_status: initialCommStatus,
                     commission_grace_until: graceUntil,
-                    contact_revealed: contactsRevealed
+                    contact_revealed: contactsRevealed,
+                    driver_phone: contactsRevealed ? driver.phone : null
                 })
                 .eq('id', rideId);
 
