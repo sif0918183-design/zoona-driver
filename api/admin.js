@@ -370,6 +370,18 @@ export default async function handler(req, res) {
         }
 
         // --- LIST PENDING DRIVERS ---
+        if (action === 'list_travel_requests') {
+            const requestedLimit = Number.parseInt(req.body.limit, 10);
+            const limit = Number.isFinite(requestedLimit) ? Math.min(Math.max(requestedLimit, 1), 1000) : 100;
+            const { data, error } = await supabase
+                .from('ride_requests')
+                .select('*')
+                .order('created_at', { ascending: false })
+                .limit(limit);
+            if (error) throw error;
+            return res.status(200).json({ success: true, requests: data || [] });
+        }
+
         if (action === 'list_pending_drivers') {
             const { data, error } = await supabase
                 .from('drivers')
