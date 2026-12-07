@@ -2868,12 +2868,19 @@ async function showDriverOffers(rideId) {
         const {data:rideRequest} = await travelSupabase.from('ride_requests').select('status,driver_id').eq('id',rideId).single();
         const {data:acceptances, error} = await travelSupabase
             .from('ride_driver_acceptances')
-            .select(`id,driver_id,status,accepted_at,drivers(id,full_name,car_type,car_model,rating)`)
+            .select('id,driver_id,status,accepted_at')
             .eq('ride_id', rideId)
             .in('status', ['accepted','selected'])
             .order('accepted_at', {ascending:true});
 
         if (error) throw error;
+
+        const acceptedDriverIds = [...new Set((acceptances || []).map(a => a.driver_id).filter(Boolean))];
+        const { data: publicProfiles, error: profilesError } = acceptedDriverIds.length
+            ? await travelSupabase.rpc('get_public_driver_profiles', { p_driver_ids: acceptedDriverIds })
+            : { data: [], error: null };
+        if (profilesError) console.warn('تعذر تحميل الملفات العامة للسائقين:', profilesError);
+        const publicDriverMap = Object.fromEntries((publicProfiles || []).map(d => [d.id, d]));
 
         const container = document.getElementById('driver-offers-list');
         container.innerHTML = '';
@@ -2883,7 +2890,7 @@ async function showDriverOffers(rideId) {
         } else {
             let idx = 1;
             acceptances.forEach(acc => {
-                const driver = acc.drivers || {};
+                const driver = publicDriverMap[acc.driver_id] || {};
                 const isFinal = (rideRequest?.status === 'driver_selected') && rideRequest.driver_id === acc.driver_id;
                 const label = isFinal ? (driver.full_name || 'سائق تراكا') : `سائق تراكا (${idx++})`;
 
