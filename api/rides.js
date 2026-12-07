@@ -453,7 +453,7 @@ export default async function handler(req, res) {
                         if (!reportError) {
                             driverReportLogged = true;
                             if ((previousReports || 0) >= 1) {
-                                const banUntil = new Date(serverTime.getTime() + 24 * 60 * 60 * 1000).toISOString();
+                                const banUntil = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
                                 const { error: banError } = await supabase
                                     .from('drivers')
                                     .update({
