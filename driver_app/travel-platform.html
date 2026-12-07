@@ -1349,16 +1349,25 @@ async function handleHashRouting() {
         if (button) await showTab(tabId, button);
 
         try {
-            const {data:ride} = await travelSupabase.from('ride_requests').select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed').eq('id', rideId).single();
+            const { data: ride } = await travelSupabase
+                .from('ride_requests')
+                .select('id,customer_id,status,driver_id,travel_trip_id,commission_status,contact_revealed')
+                .eq('id', rideId)
+                .single();
             if (ride) {
-                const isCommissionHeld = ride.commission_status === 'held' || ride.status === 'confirmed' || ride.status === 'in_progress';
+                const isCommissionHeld = ride.commission_status === 'held' || ride.contact_revealed === true;
+                let contactData = null;
+                if (isCommissionHeld && ride.travel_trip_id) {
+                    const { data } = await travelSupabase.rpc(
+                        'get_travel_trip_contact_details',
+                        { p_trip_id: ride.travel_trip_id }
+                    );
+                    if (data?.ok) contactData = data;
+                }
                 if (userType === 'passenger') {
-                    const displayName = isCommissionHeld ? (ride.driver_name || 'سائق تراكا') : 'سائق تراكا';
-                    openChatSimple(rideId, displayName, rideId, isCommissionHeld);
+                    openChatSimple(rideId, contactData?.driver?.name || 'سائق تراكا', rideId, !!contactData);
                 } else {
-                    const isPassengerNameVisible = isCommissionHeld && ride.driver_id === currentUser.id;
-                    const displayName = isPassengerNameVisible ? (ride.passenger_name || 'راكب تراكا') : 'راكب تراكا';
-                    openDriverChat(rideId, displayName, ride.customer_id, isPassengerNameVisible);
+                    openDriverChat(rideId, contactData?.passenger?.name || 'راكب تراكا', ride.customer_id, !!contactData);
                 }
             }
         } catch (err) {
@@ -1653,7 +1662,7 @@ async function fetchAndShowActiveTripFromDB() {
         if (userType === 'driver') {
             const { data: activeRides } = await travelSupabase
                 .from('ride_requests')
-                .select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed')
+                .select('id,customer_id,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed')
                 .eq('driver_id', currentUser.id)
                 .in('status', ['driver_selected', 'in_progress'])
                 .eq('commission_status', 'held')
@@ -1694,7 +1703,7 @@ async function showActiveTripModal(trip) {
     // Fetch related ride_request for full details
     let rideReq = null;
     if (trip.ride_request_id) {
-        const {data} = await travelSupabase.from('ride_requests').select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed').eq('id',trip.ride_request_id).single();
+        const {data} = await travelSupabase.from('ride_requests').select('id,customer_id,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed').eq('id',trip.ride_request_id).single();
         rideReq = data;
     }
 
@@ -2662,7 +2671,7 @@ async function loadPassengerRides() {
     try {
         const {data:requests, error} = await travelSupabase
             .from('ride_requests')
-            .select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed')
+            .select('id,customer_id,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed')
             .eq('customer_id', currentUser.id)
             .order('created_at', {ascending:false});
 
@@ -2696,7 +2705,6 @@ async function loadPassengerRides() {
                     notes: req.notes,
                     status: req.status,
                     driver_id: req.driver_id,
-                    driver_name: req.driver_name,
                     driver_phone: req.driver_phone,
                     created_at: req.created_at,
                     accepted_drivers: driversInfo,
@@ -2763,7 +2771,6 @@ function displayPassengerRides() {
             <div class="ride-details">
                 <div class="ride-detail"><i class="ph-light ph-car"></i><span>${ride.vehicle_category||'غير محدد'}</span></div>
                 <div class="ride-detail"><i class="ph-light ph-calendar-blank"></i><span>${formatDate(ride.created_at)}</span></div>
-                ${ride.driver_name && isActive ? `<div class="ride-detail"><i class="ph-light ph-user-circle"></i><span>السائق: ${escapeHtml(ride.driver_name)}</span></div>` : ''}
 
                 ${(() => {
                     const parsed = parseRideNotes(ride.notes);
@@ -2935,7 +2942,7 @@ async function loadPassengerChats() {
     try {
         const {data:requests} = await travelSupabase
             .from('ride_requests')
-            .select('id,driver_name,status,driver_id')
+            .select('id,status,driver_id')
             .eq('customer_id', currentUser.id)
             .in('status', ['pending','driver_selected','confirmed','in_progress']);
 
@@ -2948,7 +2955,7 @@ async function loadPassengerChats() {
             if (!hasMyMsg && req.status === 'pending') continue;
 
             const isFinal = ['driver_selected','confirmed','in_progress'].includes(req.status);
-            const displayName = isFinal ? (req.driver_name || 'سائق تراكا') : 'سائق تراكا';
+            const displayName = 'سائق تراكا';
             const last = msgs[0];
 
             // Get unread count using user_message_reads
@@ -3248,7 +3255,7 @@ async function checkDriverTravelNotices() {
         // Query ride_requests where driver is selected or in progress
         const { data: rides } = await travelSupabase
             .from('ride_requests')
-            .select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed')
+            .select('id,customer_id,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed')
             .eq('driver_id', currentUser.id)
             .in('status', ['driver_selected', 'confirmed', 'in_progress', 'awaiting_driver_acceptance']);
 
@@ -3526,7 +3533,7 @@ async function loadDriverRides() {
 
         // Also from ride_requests where driver_id = me
         const {data:reqs} = await travelSupabase
-            .from('ride_requests').select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed').eq('driver_id',currentUser.id).order('created_at',{ascending:false});
+            .from('ride_requests').select('id,customer_id,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed').eq('driver_id',currentUser.id).order('created_at',{ascending:false});
 
         const combined = [];
         const seenIds = new Set();
@@ -3560,8 +3567,6 @@ async function loadDriverRides() {
                     vehicle_category: req.vehicle_category,
                     final_price: req.estimated_price,
                     status: req.status,
-                    passenger_name: req.passenger_name,
-                    passenger_phone: req.passenger_phone,
                     driver_id: req.driver_id,
                     created_at: req.created_at
                 });
@@ -4109,8 +4114,6 @@ function showRideDetails(ride) {
             <div style="display:grid;gap:0.75rem;">
                 <div class="ride-detail"><i class="ph-light ph-car"></i><span>${ride.vehicle_category||'—'}</span></div>
                 <div class="ride-detail"><i class="ph-light ph-calendar-blank"></i><span>${formatDate(ride.created_at)}</span></div>
-                ${ride.driver_name ? `<div class="ride-detail"><i class="ph-light ph-user-circle"></i><span>السائق: ${escapeHtml(ride.driver_name)}</span></div>` : ''}
-                ${ride.passenger_name ? `<div class="ride-detail"><i class="ph-light ph-user"></i><span>الراكب: ${escapeHtml(ride.passenger_name)}</span></div>` : ''}
 
                 ${(() => {
                     const parsed = parseRideNotes(ride.notes);
