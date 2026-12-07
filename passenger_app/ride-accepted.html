@@ -477,9 +477,9 @@
                     const db = supabaseAdmin || tarhalDB;
                     const { data, error } = await db
                         .from('driver_locations')
-                        .select('lat, lng, last_updated')
+                        .select('lat, lng, updated_at')
                         .eq('driver_id', currentDriverId)
-                        .order('last_updated', { ascending: false })
+                        .order('updated_at', { ascending: false })
                         .limit(1)
                         .maybeSingle();
                     
@@ -605,9 +605,9 @@
                 const db = supabaseAdmin || tarhalDB;
                 const { data, error } = await db
                     .from('driver_locations')
-                    .select('lat, lng, last_updated')
+                    .select('lat, lng, updated_at')
                     .eq('driver_id', currentDriverId)
-                    .order('last_updated', { ascending: false })
+                    .order('updated_at', { ascending: false })
                     .limit(1)
                     .maybeSingle();
                 
@@ -665,7 +665,7 @@
                         .from('driver_locations')
                         .select('lat, lng')
                         .eq('driver_id', currentDriverId)
-                        .order('last_updated', { ascending: false })
+                        .order('updated_at', { ascending: false })
                         .limit(1)
                         .maybeSingle();
                     
