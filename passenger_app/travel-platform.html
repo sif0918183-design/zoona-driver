@@ -2670,13 +2670,12 @@ async function loadPassengerRides() {
         // 4. Batch query drivers table for all collected driver IDs in a single call
         const driversMap = {};
         if (uniqueDriverIds.length > 0) {
-            const {data:driversList} = await travelSupabase
-                .from('drivers')
-                .select('id,full_name,car_type,car_model,car_color,rating')
-                .in('id', uniqueDriverIds);
-            if (driversList) {
-                driversList.forEach(d => { driversMap[d.id] = d; });
-            }
+            const { data: driversList, error: driversError } = await travelSupabase.rpc(
+                'get_public_driver_profiles',
+                { p_driver_ids: uniqueDriverIds }
+            );
+            if (driversError) console.warn('تعذر تحميل الملفات العامة للسائقين:', driversError);
+            if (driversList) driversList.forEach(d => { driversMap[d.id] = d; });
         }
 
         // 5. Construct combined user rides list in memory
@@ -3680,13 +3679,22 @@ async function openChatSimple(chatId, userName, rideId, showFullName = false) {
         try {
             const {data:ride} = await travelSupabase.from('ride_requests').select('driver_id').eq('id', rideIdForChat).single();
             let carModel = '';
-            if (ride?.driver_id) {
-                const {data:d} = await travelSupabase.from('drivers').select('car_model').eq('id', ride.driver_id).single();
-                if (d?.car_model) carModel = d.car_model;
+            let candidateDriverId = ride?.driver_id || null;
+            if (!candidateDriverId) {
+                const { data: acceptance } = await travelSupabase
+                    .from('ride_driver_acceptances')
+                    .select('driver_id')
+                    .eq('ride_id', rideIdForChat)
+                    .limit(1)
+                    .maybeSingle();
+                candidateDriverId = acceptance?.driver_id || null;
             }
-            if (!carModel) {
-                const {data:acc} = await travelSupabase.from('ride_driver_acceptances').select('driver_id, drivers(car_model)').eq('ride_id', rideIdForChat).limit(1).single();
-                if (acc?.drivers?.car_model) carModel = acc.drivers.car_model;
+            if (candidateDriverId) {
+                const { data: profiles } = await travelSupabase.rpc(
+                    'get_public_driver_profiles',
+                    { p_driver_ids: [candidateDriverId] }
+                );
+                if (profiles?.[0]?.car_model) carModel = profiles[0].car_model;
             }
             if (carModel && title) {
                 title.innerHTML = `سائق تراكا (${carModel}) <span style="font-size:0.8rem;color:var(--gray-500);">(هوية مخفية)</span>`;
