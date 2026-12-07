@@ -1177,6 +1177,7 @@
                         action: 'cancel_by_passenger',
                         rideId: currentRideId,
                         passengerId: rideData.passenger_id,
+                        driverRequested: driverRequested === 'yes',
                         elapsedMinutes,
                         driverLat: locationData ? locationData.lat : null,
                         driverLng: locationData ? locationData.lng : null
@@ -1191,8 +1192,13 @@
                 console.log('✅ تم إلغاء الرحلة بنجاح من الخادم:', resData.finalStatus);
 
                 if (driverRequested === 'yes' && rideData.driver_id) {
-                    // Ban the driver for 24 hours
-                    await banDriver(rideData.driver_id);
+                    if (resData.driverTemporarilyBanned) {
+                        alert('🚫 تم تعليق حساب السائق لمدة 24 ساعة بعد تكرار البلاغات.');
+                    } else if (resData.driverReportLogged) {
+                        alert('⚠️ تم تسجيل بلاغك بشأن طلب السائق إلغاء الرحلة.');
+                    } else {
+                        alert('تعذر تسجيل البلاغ تلقائياً؛ يمكنك التواصل مع الإدارة.');
+                    }
                 }
 
                 // =====================================================
@@ -1250,8 +1256,7 @@
             return R * c;
         }
 
-        // ==============================================
-        // دالة حظر السائق لمدة 24 ساعة
+
         // ==============================================
         async function banDriver(driverId) {
             try {
