@@ -3978,13 +3978,28 @@ async function findNearbyDrivers(userPosition, vehicleType, radiusKm) {
 
     if (!locations || locations.length === 0) return [];
 
-    // معالجة البيانات لتتوافق مع هيكل التطبيق
-    return locations.map(loc => ({
-        ...loc,
-        driver_id: loc.driver_id || loc.id,
-        distance: (loc.dist_meters || 0) / 1000, // تحويل المسافة من أمتار إلى كم
-        vehicle_type: loc.car_type || loc.v_type || vehicleType
-    })).sort((a, b) => a.distance - b.distance);
+    // Resolve safe public driver profile fields separately from the geospatial result.
+    const driverIds = [...new Set(locations.map(loc => loc.driver_id || loc.id).filter(Boolean))];
+    const { data: profiles, error: profilesError } = driverIds.length
+        ? await tarhalDB.rpc('get_public_driver_profiles', { p_driver_ids: driverIds })
+        : { data: [], error: null };
+    if (profilesError) {
+        console.error('❌ Error loading public driver profiles:', profilesError);
+        return [];
+    }
+    const profileMap = Object.fromEntries((profiles || []).map(driver => [driver.id, driver]));
+
+    return locations.map(loc => {
+        const driverId = loc.driver_id || loc.id;
+        const profile = profileMap[driverId];
+        if (!profile) return null;
+        return {
+            ...profile,
+            driver_id: driverId,
+            distance: (loc.dist_meters || loc.distance || 0) / 1000,
+            vehicle_type: loc.vehicle_type || loc.car_type || loc.v_type || vehicleType
+        };
+    }).filter(Boolean).sort((a, b) => a.distance - b.distance);
 }
 
 /**
