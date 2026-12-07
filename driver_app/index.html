@@ -2443,7 +2443,7 @@
         try {
             const { data: rides } = await tarhalDB
                 .from('ride_requests')
-                .select('*')
+                .select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed')
                 .eq('driver_id', currentDriver.id)
                 .in('status', ['driver_selected', 'confirmed', 'in_progress', 'awaiting_driver_acceptance']);
 
