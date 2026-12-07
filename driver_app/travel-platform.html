@@ -1721,8 +1721,8 @@ async function showActiveTripModal(trip) {
         { p_trip_id: trip.id }
     );
     if (!contactError && contactData?.ok) {
-        if (contactData.driver) driverInfo = { ...(driverInfo || {}), ...contactData.driver };
-        if (contactData.passenger) passengerInfo = contactData.passenger;
+        if (contactData.driver) driverInfo = { ...(driverInfo || {}), ...contactData.driver, full_name: contactData.driver.name };
+        if (contactData.passenger) passengerInfo = { ...contactData.passenger, full_name: contactData.passenger.name };
     }
 
     // Populate modal
