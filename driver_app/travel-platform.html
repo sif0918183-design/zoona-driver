@@ -1698,37 +1698,22 @@ async function showActiveTripModal(trip) {
         rideReq = data;
     }
 
-    // Fetch driver info
+    // Public profile is safe; both parties' contact details come only from the commission-gated RPC.
     let driverInfo = null, passengerInfo = null;
     if (trip.driver_id) {
-        const {data} = await travelSupabase.from('drivers').select('full_name,phone,whatsapp_number,car_type,car_model').eq('id',trip.driver_id).single();
-        driverInfo = data;
+        const { data: profiles, error: profileError } = await travelSupabase.rpc(
+            'get_public_driver_profiles',
+            { p_driver_ids: [trip.driver_id] }
+        );
+        if (!profileError && profiles?.length) driverInfo = profiles[0];
     }
-    if (trip.passenger_id) {
-        try {
-            const token = localStorage.getItem('tarhal_session_token') || btoa(JSON.stringify({id: currentUser.id, exp: Date.now() + 86400000}));
-            const res = await fetch('/api/travel-platform', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
-                body: JSON.stringify({
-                    action: 'get_trip_passenger_details',
-                    tripId: trip.id
-                })
-            });
-            const resData = await res.json();
-            if (resData.success) {
-                passengerInfo = resData.passengerInfo;
-            }
-        } catch (e) {
-            console.error('Failed to fetch passenger details from secure API:', e);
-        }
-        if (!passengerInfo) {
-            const {data} = await travelSupabase.from('customers').select('full_name,phone,phone2').eq('id',trip.passenger_id).single();
-            passengerInfo = data;
-        }
+    const { data: contactData, error: contactError } = await travelSupabase.rpc(
+        'get_travel_trip_contact_details',
+        { p_trip_id: trip.id }
+    );
+    if (!contactError && contactData?.ok) {
+        if (contactData.driver) driverInfo = { ...(driverInfo || {}), ...contactData.driver };
+        if (contactData.passenger) passengerInfo = contactData.passenger;
     }
 
     // Populate modal
@@ -1779,7 +1764,6 @@ async function showActiveTripModal(trip) {
         const driverPhones = [];
         if (driverInfo?.phone) driverPhones.push(driverInfo.phone);
         if (driverInfo?.whatsapp_number) driverPhones.push(driverInfo.whatsapp_number);
-        if (driverPhones.length === 0 && rideReq?.driver_phone) driverPhones.push(rideReq.driver_phone);
 
         if (driverPhones.length > 0) {
             driverPhones.forEach(ph => {
@@ -1794,7 +1778,7 @@ async function showActiveTripModal(trip) {
 
         document.getElementById('atp-contact-name').textContent = driverInfo
             ? `${driverInfo.full_name} | ${driverInfo.car_type || ''} ${driverInfo.car_model || ''}`
-            : (rideReq?.driver_name || '—');
+            : (driverInfo?.full_name || 'سائق تراكا');
         document.getElementById('atp-commission-box').style.display = 'none';
         renderPassengerTripActions(trip);
     } else {
@@ -1805,7 +1789,6 @@ async function showActiveTripModal(trip) {
         const passengerPhones = [];
         if (passengerInfo?.phone) passengerPhones.push(passengerInfo.phone);
         if (passengerInfo?.phone2) passengerPhones.push(passengerInfo.phone2);
-        if (passengerPhones.length === 0 && rideReq?.passenger_phone) passengerPhones.push(rideReq.passenger_phone);
 
         // Filter empty/duplicate values
         const uniquePhones = [...new Set(passengerPhones)].filter(Boolean);
@@ -1822,7 +1805,7 @@ async function showActiveTripModal(trip) {
             phonesContainer.innerHTML = '<div class="contact-phone-row"><span class="contact-phone-val">—</span></div>';
         }
 
-        document.getElementById('atp-contact-name').textContent = passengerInfo?.full_name || rideReq?.passenger_name || '—';
+        document.getElementById('atp-contact-name').textContent = passengerInfo?.full_name || 'راكب تراكا';
 
         // Commission preview
         const price = trip.final_price || 0;
