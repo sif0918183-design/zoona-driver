@@ -3372,29 +3372,44 @@ async function checkDriverTravelNotices() {
 async function loadDriverAcceptedRides() {
     await checkDriverTravelNotices();
     try {
-        const {data:acceptances} = await travelSupabase
-            .from('ride_driver_acceptances')
-            .select(`id,status,accepted_at,ride_requests!inner(id,passenger_name,from_city,to_city,estimated_price,status,notes,created_at,customer_id)`)
-            .eq('driver_id', currentUser.id)
-            .order('accepted_at', {ascending:false});
+        const { data: rows, error } = await travelSupabase.rpc('get_my_driver_acceptances');
+        if (error) throw error;
 
-        // Fetch ride chats to check if passenger started conversation
-        const rideIds = (acceptances || []).map(acc => acc.ride_requests?.id).filter(Boolean);
-        let chatsWithPassengerMsgs = new Set();
-        if (rideIds.length > 0) {
-            const {data:chats} = await travelSupabase
+        const acceptances = (rows || []).map(row => ({
+            id: row.acceptance_id,
+            status: row.acceptance_status,
+            accepted_at: row.accepted_at,
+            ride_requests: {
+                id: row.ride_id,
+                passenger_name: row.passenger_name,
+                from_city: row.from_city,
+                to_city: row.to_city,
+                estimated_price: row.estimated_price,
+                status: row.request_status,
+                notes: row.notes,
+                created_at: row.created_at,
+                customer_id: row.customer_id,
+                driver_id: row.request_driver_id,
+                commission_status: row.commission_status,
+                contact_revealed: row.contact_revealed,
+                departure_time: row.departure_time
+            }
+        }));
+
+        const rideIds = acceptances.map(acc => acc.ride_requests?.id).filter(Boolean);
+        const chatsWithPassengerMsgs = new Set();
+        if (rideIds.length) {
+            const { data: chats, error: chatsError } = await travelSupabase
                 .from('ride_chats')
                 .select('ride_id,sender_id')
                 .in('ride_id', rideIds);
-
+            if (chatsError) console.warn('تعذر جلب حالة محادثات الرحلات:', chatsError);
             (chats || []).forEach(chat => {
-                if (chat.sender_id !== currentUser.id) {
-                    chatsWithPassengerMsgs.add(chat.ride_id);
-                }
+                if (chat.sender_id !== currentUser.id) chatsWithPassengerMsgs.add(chat.ride_id);
             });
         }
 
-        displayDriverAcceptedRides(acceptances || [], chatsWithPassengerMsgs);
+        displayDriverAcceptedRides(acceptances, chatsWithPassengerMsgs);
     } catch(err) {
         console.error('Error loading accepted rides:', err);
     }
@@ -3630,57 +3645,60 @@ function displayDriverRides(rides) {
 // ============================================
 async function loadDriverChats() {
     try {
-        const {data:acceptances} = await travelSupabase
-            .from('ride_driver_acceptances').select('ride_id,status,accepted_at')
-            .eq('driver_id',currentUser.id).in('status',['accepted','selected']).order('accepted_at',{ascending:false});
+        const { data: rows, error } = await travelSupabase.rpc('get_my_driver_acceptances');
+        if (error) throw error;
 
-        if (!acceptances || acceptances.length === 0) {
+        const acceptances = (rows || []).filter(row =>
+            ['accepted','selected'].includes(row.acceptance_status)
+        );
+        if (!acceptances.length) {
             displayDriverChats([]);
             return;
         }
 
-        const rideIds = acceptances.map(a => a.ride_id);
-        const {data:rideRequests} = await travelSupabase
-            .from('ride_requests').select('id,passenger_name,customer_id,status,driver_id,from_city,to_city,created_at').in('id',rideIds);
-
-        const rideMap = {};
-        (rideRequests||[]).forEach(r => { rideMap[r.id] = r; });
-
         const chats = [];
-        for (const acc of acceptances) {
-            const rideId = acc.ride_id;
-            const rideInfo = rideMap[rideId];
-            if (!rideInfo) continue;
+        for (const row of acceptances) {
+            const rideId = row.ride_id;
+            const isCommissionHeld = row.commission_status === 'held' || row.contact_revealed === true;
+            const isSelected = ['driver_selected','confirmed','in_progress'].includes(row.request_status)
+                && row.request_driver_id === currentUser.id;
+            const displayName = isCommissionHeld ? (row.passenger_name || 'راكب تراكا') : 'راكب تراكا';
 
-            const isCommissionHeld = (rideInfo.commission_status === 'held' || rideInfo.status === 'confirmed' || rideInfo.status === 'in_progress') && rideInfo.driver_id === currentUser.id;
-            const displayName = isCommissionHeld ? (rideInfo.passenger_name || 'راكب تراكا') : 'راكب تراكا';
-
-            const {data:msgs} = await travelSupabase
-                .from('ride_chats').select('*').eq('ride_id',rideId).order('created_at',{ascending:false}).limit(1);
-
+            const { data: msgs, error: messagesError } = await travelSupabase
+                .from('ride_chats')
+                .select('*')
+                .eq('ride_id', rideId)
+                .order('created_at', { ascending: false })
+                .limit(1);
+            if (messagesError) {
+                console.warn('تعذر جلب آخر رسالة:', messagesError);
+                continue;
+            }
             if (!msgs || msgs.length === 0) continue;
+
             const last = msgs[0];
-            const passengerSent = msgs.some(m => m.sender_id !== currentUser.id);
-            if (!passengerSent && !isFinal) continue;
+            const passengerSent = last.sender_id !== currentUser.id;
+            if (!passengerSent && !isSelected) continue;
 
             const unreadCount = await getUnreadCount(rideId, last.id, last.sender_id);
             chats.push({
-                id: rideId, ride_id: rideId,
+                id: rideId,
+                ride_id: rideId,
                 other_user_name: displayName,
-                actual_name: rideInfo.passenger_name,
+                actual_name: isCommissionHeld ? row.passenger_name : null,
                 show_full_name: isCommissionHeld,
-                other_user_id: rideInfo.customer_id,
+                other_user_id: row.customer_id,
                 last_message: last.message,
                 last_message_time: last.created_at,
                 last_message_id: last.id,
                 last_sender_id: last.sender_id,
                 last_sender_type: last.sender_type,
-                ride_status: rideInfo.status,
+                ride_status: row.request_status,
                 unread_count: unreadCount,
                 is_unread: unreadCount > 0,
-                from_city: rideInfo.from_city,
-                to_city: rideInfo.to_city,
-                created_at: rideInfo.created_at
+                from_city: row.from_city,
+                to_city: row.to_city,
+                created_at: row.created_at
             });
         }
 
