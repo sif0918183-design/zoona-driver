@@ -370,6 +370,18 @@ export default async function handler(req, res) {
         }
 
         // --- LIST PENDING DRIVERS ---
+        if (action === 'get_ride_acceptances') {
+            const { rideId } = req.body;
+            if (!rideId) return res.status(400).json({ success: false, error: 'rideId is required' });
+            const { data, error } = await supabase
+                .from('ride_driver_acceptances')
+                .select('id,driver_id,status,accepted_at,drivers(full_name,phone)')
+                .eq('ride_id', rideId)
+                .order('accepted_at', { ascending: true });
+            if (error) throw error;
+            return res.status(200).json({ success: true, acceptances: data || [] });
+        }
+
         if (action === 'list_rides') {
             const requestedLimit = Number.parseInt(req.body.limit, 10);
             const limit = Number.isFinite(requestedLimit) ? Math.min(Math.max(requestedLimit, 1), 1000) : 100;
@@ -391,7 +403,25 @@ export default async function handler(req, res) {
                 .order('created_at', { ascending: false })
                 .limit(limit);
             if (error) throw error;
-            return res.status(200).json({ success: true, requests: data || [] });
+
+            const requestIds = (data || []).map(request => request.id);
+            let acceptedCounts = {};
+            if (requestIds.length) {
+                const { data: acceptances, error: acceptanceError } = await supabase
+                    .from('ride_driver_acceptances')
+                    .select('ride_id')
+                    .eq('status', 'accepted')
+                    .in('ride_id', requestIds);
+                if (acceptanceError) throw acceptanceError;
+                for (const acceptance of (acceptances || [])) {
+                    acceptedCounts[acceptance.ride_id] = (acceptedCounts[acceptance.ride_id] || 0) + 1;
+                }
+            }
+            const requests = (data || []).map(request => ({
+                ...request,
+                accepted_count: acceptedCounts[request.id] || 0
+            }));
+            return res.status(200).json({ success: true, requests });
         }
 
         if (action === 'list_pending_drivers') {
