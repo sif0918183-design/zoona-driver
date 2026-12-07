@@ -530,7 +530,7 @@
                         { p_ride_id: currentRideId }
                     );
                     if (!contactError && contactData?.ok) {
-                        driverData = contactData.driver || null;
+                        driverData = contactData.driver ? { ...contactData.driver, full_name: contactData.driver.name } : null;
                     } else if (contactError) {
                         console.warn('تعذر جلب بيانات أطراف الرحلة من الواجهة الآمنة:', contactError);
                     }
