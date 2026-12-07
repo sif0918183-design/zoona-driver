@@ -2451,18 +2451,29 @@ function setupRideStatusListener() {
     if (rideStatusSubscription) return;
     rideStatusSubscription = travelSupabase
         .channel('ride-privacy-updates')
-        .on('postgres_changes', {event:'UPDATE', schema:'public', table:'ride_requests'}, (payload) => {
+        .on('postgres_changes', {event:'UPDATE', schema:'public', table:'ride_requests'}, async (payload) => {
             const updated = payload.new;
-            if ((updated.status === 'driver_selected' || updated.status === 'confirmed') && updated.driver_id === currentUser.id) {
-                if (currentChat && currentChat.ride_id === updated.id && !currentChat.show_full_name) {
-                    currentChat.show_full_name = true;
-                    currentChat.other_user_name = updated.passenger_name;
-                    const el = document.getElementById('chat-with-name');
-                    if (el) el.innerHTML = `${updated.passenger_name} <i class="ph-light ph-user-check" style="color:var(--success);"></i>`;
-                    showNotification('تم كشف هوية الراكب بعد اختيارك', 'success');
+            const commissionHeld = updated.commission_status === 'held' || updated.contact_revealed === true;
+            if (commissionHeld && updated.driver_id === currentUser.id &&
+                currentChat && currentChat.ride_id === updated.id && !currentChat.show_full_name &&
+                updated.travel_trip_id) {
+                try {
+                    const { data: contactData } = await travelSupabase.rpc(
+                        'get_travel_trip_contact_details',
+                        { p_trip_id: updated.travel_trip_id }
+                    );
+                    if (contactData?.ok && contactData.passenger?.name) {
+                        currentChat.show_full_name = true;
+                        currentChat.other_user_name = contactData.passenger.name;
+                        const el = document.getElementById('chat-with-name');
+                        if (el) el.textContent = contactData.passenger.name;
+                        showNotification('تم كشف هوية الراكب بعد تأمين العمولة', 'success');
+                    }
+                } catch (error) {
+                    console.warn('تعذر تحديث اسم طرف المحادثة بعد كشف الاتصال:', error);
                 }
             }
-        }).subscribe();
+        })        }).subscribe();
 }
 
 // ============================================
