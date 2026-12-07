@@ -1361,78 +1361,50 @@ export default async function handler(req, res) {
                 return res.status(409).json({ success: false, error: 'لا يمكن إكمال الرحلة قبل تسجيل بدء الرحلة' });
             }
             const activeDriverId = persistedDriverId;
-
-            // Comprehensively update travel_trips
-            if (trip?.id) {
-                await supabase
-                    .from('travel_trips')
-                    .update({
-                        status: 'completed',
-                        commission_status: 'held',
-                        updated_at: serverTime.toISOString()
-                    })
-                    .eq('id', trip.id);
+            if (trip?.driver_id && rideReq?.driver_id && String(trip.driver_id) !== String(rideReq.driver_id)) {
+                return res.status(409).json({ success: false, error: 'تعارض في بيانات السائق المرتبط بالرحلة' });
+            }
+            if (trip?.ride_request_id && rideId && String(trip.ride_request_id) !== String(rideId)) {
+                return res.status(400).json({ success: false, error: 'معرف طلب السفر لا يطابق الرحلة المحددة' });
+            }
+            if (!targetRideId) {
+                return res.status(400).json({ success: false, error: 'طلب السفر المرتبط بالرحلة غير موجود' });
             }
 
-            if (targetRideId) {
-                await supabase
-                    .from('travel_trips')
-                    .update({
-                        status: 'completed',
-                        commission_status: 'held',
-                        updated_at: serverTime.toISOString()
-                    })
-                    .eq('ride_request_id', targetRideId);
-
-                await supabase
-                    .from('ride_requests')
-                    .update({
-                        status: 'completed',
-                        commission_status: 'held',
-                        updated_at: serverTime.toISOString()
-                    })
-                    .eq('id', targetRideId);
+            const price = Number(finalPrice ?? trip?.final_price ?? rideReq?.estimated_price ?? 0);
+            if (!Number.isFinite(price) || price <= 0) {
+                return res.status(400).json({ success: false, error: 'قيمة الرحلة غير صالحة لإتمام التسوية' });
             }
-
-            if (activeDriverId) {
-                await supabase
-                    .from('travel_trips')
-                    .update({
-                        status: 'completed',
-                        commission_status: 'held',
-                        updated_at: serverTime.toISOString()
-                    })
-                    .eq('driver_id', activeDriverId)
-                    .in('status', ['driver_selected', 'in_progress']);
-
-                await supabase
-                    .from('ride_requests')
-                    .update({
-                        status: 'completed',
-                        commission_status: 'held'
-                    })
-                    .eq('driver_id', activeDriverId)
-                    .in('status', ['driver_selected', 'in_progress']);
-            }
-
-            const price = finalPrice || trip?.final_price || rideReq?.estimated_price || 0;
             const commission = Math.round(price * settings.travel_commission_rate / 100);
 
-            // Check if commission was ALREADY held or deducted during selection or 10-hour window
+            // لا نعلن اكتمال الرحلة قبل التأكد من نجاح التسوية المالية.
             const alreadyDeducted = await isCommissionAlreadyDeducted(activeDriverId, targetRideId, trip?.id);
-
             let deductedAmount = 0;
-            if (!alreadyDeducted && activeDriverId) {
+            if (!alreadyDeducted) {
                 const { data: rpcRes, error: rpcErr } = await supabase.rpc('process_travel_financial_transaction', {
                     p_action: 'HOLD_COMMISSION',
                     p_ride_id: targetRideId,
                     p_driver_id: activeDriverId,
                     p_trip_id: trip?.id || null
                 });
-                if (!rpcErr && rpcRes && rpcRes.result === 'commission_held') {
-                    deductedAmount = rpcRes.amount || commission;
+                if (rpcErr) throw rpcErr;
+                if (!rpcRes || rpcRes.success !== true) {
+                    return res.status(409).json({ success: false, error: rpcRes?.error || 'تعذرت تسوية العمولة؛ لم يتم إكمال الرحلة' });
                 }
+                if (rpcRes.result === 'commission_held') deductedAmount = rpcRes.amount || commission;
             }
+
+            // بعد نجاح التسوية فقط، حدّث سجلات الرحلة المحددة دون لمس رحلات أخرى للسائق.
+            if (trip?.id) {
+                const { error: tripUpdateError } = await supabase.from('travel_trips')
+                    .update({ status: 'completed', commission_status: 'held', updated_at: serverTime.toISOString() })
+                    .eq('id', trip.id).eq('driver_id', activeDriverId);
+                if (tripUpdateError) throw tripUpdateError;
+            }
+            const { error: requestUpdateError } = await supabase.from('ride_requests')
+                .update({ status: 'completed', commission_status: 'held', updated_at: serverTime.toISOString() })
+                .eq('id', targetRideId).eq('driver_id', activeDriverId);
+            if (requestUpdateError) throw requestUpdateError;
 
             return res.status(200).json({ success: true, commission: deductedAmount });
         }
