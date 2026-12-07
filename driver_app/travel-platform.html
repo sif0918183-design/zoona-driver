@@ -2713,8 +2713,11 @@ async function loadPassengerRides() {
                 const driversInfo = [];
                 if (acceptances && acceptances.length > 0) {
                     for (const acc of acceptances) {
-                        const {data:d} = await travelSupabase.from('drivers').select('id,full_name,car_type,car_model,rating').eq('id',acc.driver_id).single();
-                        if (d) driversInfo.push({...d, driver_id:acc.driver_id});
+                        const { data: profiles } = await travelSupabase.rpc(
+                            'get_public_driver_profiles',
+                            { p_driver_ids: [acc.driver_id] }
+                        );
+                        if (profiles?.[0]) driversInfo.push({...profiles[0], driver_id:acc.driver_id});
                     }
                 }
 
@@ -2911,9 +2914,13 @@ async function passengerSelectsDriver(rideId, driverId) {
     if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-inline"></span>'; }
 
     try {
-        // Get driver info
-        const {data:driverInfo} = await travelSupabase.from('drivers').select('full_name,phone,car_type,car_model,rating').eq('id',driverId).single();
-        if (!driverInfo) throw new Error('لم يتم العثور على معلومات السائق');
+        // Load only the driver's public profile; contact is revealed by the commission-gated flow.
+        const { data: driverProfiles, error: driverProfileError } = await travelSupabase.rpc(
+            'get_public_driver_profiles',
+            { p_driver_ids: [driverId] }
+        );
+        const driverInfo = driverProfiles?.[0];
+        if (driverProfileError || !driverInfo) throw new Error('لم يتم العثور على معلومات السائق');
 
         // Get ride request details
         const {data:rideReq} = await travelSupabase.from('ride_requests').select('*').eq('id',rideId).single();
@@ -2924,7 +2931,7 @@ async function passengerSelectsDriver(rideId, driverId) {
             status: 'driver_selected',
             driver_id: driverId,
             driver_name: driverInfo.full_name,
-            driver_phone: driverInfo.phone
+            driver_phone: null
         }).eq('id', rideId);
 
         // 2. Update acceptances - reject others
