@@ -1276,8 +1276,11 @@ export default async function handler(req, res) {
                 .from('driver_violations')
                 .insert([{
                     driver_id: driverId,
-                    type: 'cancellation',
-                    description: `إلغاء رحلة السفر رقم ${tripId} بعد الموافقة عليها`
+                    trip_id: tripId,
+                    violation_type: 'driver_cancelled_after_contact',
+                    description: `إلغاء رحلة السفر رقم ${tripId} بعد الموافقة عليها`,
+                    penalty_amount: penaltyCharged,
+                    penalty_applied: penaltyCharged > 0
                 }]);
 
             return res.status(200).json({
