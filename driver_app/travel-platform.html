@@ -1130,7 +1130,7 @@
 // ============================================
 // GLOBAL CONFIG
 // ============================================
-const travelToken = localStorage.getItem('session_token');
+const travelToken = localStorage.getItem('tarhal_session_token') || localStorage.getItem('session_token');
 const travelSupabase = supabase.createClient(window.SB_URL, window.SB_KEY, {
     global: {
         headers: {
@@ -3114,8 +3114,8 @@ async function loadAvailableRides() {
                 { p_ride_id: req.id }
             );
             if (acceptanceSummaryError) {
-                console.warn('تعذر جلب ملخص قبول السائقين:', acceptanceSummaryError);
-                continue;
+                console.error('تعذر جلب ملخص قبول السائقين:', acceptanceSummaryError);
+                throw new Error('تعذر التحقق من عدد السائقين المقبولين لهذه الرحلة');
             }
 
             const myStatus = acceptanceSummary?.my_status || null;
@@ -3133,6 +3133,10 @@ async function loadAvailableRides() {
         displayAvailableRides();
     } catch(err) {
         console.error('Error loading available rides:', err);
+        const container = document.getElementById('available-rides-list');
+        if (container) {
+            container.innerHTML = `<div class="empty-state"><div class="empty-icon">⚠️</div><div class="empty-title">تعذر تحميل الرحلات</div><div class="empty-description">حدث خطأ أثناء جلب الرحلات المتاحة. يرجى تحديث الصفحة والمحاولة مرة أخرى.</div></div>`;
+        }
     }
 }
 
