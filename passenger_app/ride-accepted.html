@@ -512,85 +512,46 @@
         async function fetchRideDetails() {
             try {
                 console.log('📡 جلب تفاصيل الرحلة:', currentRideId);
-                
+
                 const db = supabaseAdmin || tarhalDB;
                 const { data: ride, error } = await db
                     .from('rides')
-                    .select(`
-                        *,
-                        driver:driver_id (
-                            id,
-                            full_name,
-                            phone,
-                            whatsapp_number,
-                            car_model,
-                            car_color,
-                            car_plate
-                        )
-                    `)
+                    .select('*')
                     .eq('id', currentRideId)
                     .single();
 
-                if (error) {
-                    console.error('❌ خطأ في جلب الرحلة:', error);
-                    
-                    const { data: rideOnly, error: error2 } = await db
-                        .from('rides')
-                        .select('*')
-                        .eq('id', currentRideId)
-                        .single();
-                    
-                    if (error2) throw error2;
-                    
-                    if (rideOnly) {
-                        console.log('✅ تم جلب الرحلة فقط:', rideOnly);
-                        
-                        if (rideOnly.driver_id) {
-                            const { data: driver, error: error3 } = await db
-                                .from('drivers')
-                                .select('*')
-                                .eq('id', rideOnly.driver_id)
-                                .single();
-                            
-                            if (!error3 && driver) {
-                                console.log('✅ تم جلب السائق:', driver);
-                                updateUI(rideOnly, driver);
-                            } else {
-                                updateUI(rideOnly, null);
-                            }
-                        } else {
-                            updateUI(rideOnly, null);
-                        }
+                if (error) throw error;
+                if (!ride) throw new Error('لم يتم العثور على الرحلة');
+
+                let driverData = null;
+                if (ride.driver_id && ['accepted','arrived','ongoing','in_progress','started'].includes(ride.status)) {
+                    const { data: contactData, error: contactError } = await db.rpc(
+                        'get_active_internal_ride_contacts',
+                        { p_ride_id: currentRideId }
+                    );
+                    if (!contactError && contactData?.ok) {
+                        driverData = contactData.driver || null;
+                    } else if (contactError) {
+                        console.warn('تعذر جلب بيانات أطراف الرحلة من الواجهة الآمنة:', contactError);
                     }
-                    
-                    return;
                 }
 
-                if (ride) {
-                    console.log('✅ تم جلب الرحلة مع السائق:', ride);
-                    
-                    const driverData = ride.driver || null;
-                    
-                    updateUI(ride, driverData);
-                    
-                    subscribeToRideChanges();
-                    
-                    if (ride.driver_id) {
-                        currentDriverId = ride.driver_id;
-                        console.log('👤 تم تعيين معرف السائق:', currentDriverId);
-                        fetchDriverCurrentLocation();
-                        subscribeToDriverLocation();
-                        setupDriverLocationBroadcastChannel();
-                    }
+                updateUI(ride, driverData);
+                subscribeToRideChanges();
+
+                if (ride.driver_id) {
+                    currentDriverId = ride.driver_id;
+                    console.log('👤 تم تعيين معرف السائق:', currentDriverId);
+                    fetchDriverCurrentLocation();
+                    subscribeToDriverLocation();
+                    setupDriverLocationBroadcastChannel();
                 }
-                
             } catch (error) {
-                console.error('❌ خطأ نهائي في جلب الرحلة:', error);
+                console.error('❌ خطأ نهائي في جلب بيانات الرحلة:', error);
                 document.getElementById('loadingOverlay').style.display = 'none';
                 document.getElementById('status-display').innerHTML = '❌ خطأ في تحميل بيانات الرحلة';
             }
         }
-
         // ==============================================
         // حفظ بيانات الرحلة في localStorage
         // ==============================================
