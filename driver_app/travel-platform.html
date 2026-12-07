@@ -2908,75 +2908,46 @@ function closeDriverOffers() {
 // SELECT DRIVER (creates travel_trips record)
 // ============================================
 async function passengerSelectsDriver(rideId, driverId) {
-    if (!confirm('هل أنت متأكد من اختيار هذا السائق؟ ستظهر بياناتك الكاملة لبعضكما فوراً.')) return;
+    if (!confirm('هل أنت متأكد من اختيار هذا السائق؟')) return;
 
     const btn = event?.target;
     if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-inline"></span>'; }
 
     try {
-        // Load only the driver's public profile; contact is revealed by the commission-gated flow.
-        const { data: driverProfiles, error: driverProfileError } = await travelSupabase.rpc(
-            'get_public_driver_profiles',
-            { p_driver_ids: [driverId] }
-        );
-        const driverInfo = driverProfiles?.[0];
-        if (driverProfileError || !driverInfo) throw new Error('لم يتم العثور على معلومات السائق');
-
-        // Get ride request details
-        const {data:rideReq} = await travelSupabase.from('ride_requests').select('*').eq('id',rideId).single();
-        if (!rideReq) throw new Error('لم يتم العثور على طلب الرحلة');
-
-        // 1. Update ride_requests
-        await travelSupabase.from('ride_requests').update({
-            status: 'driver_selected',
-            driver_id: driverId,
-            driver_name: driverInfo.full_name,
-            driver_phone: null
-        }).eq('id', rideId);
-
-        // 2. Update acceptances - reject others
-        await travelSupabase.from('ride_driver_acceptances').update({status:'rejected'}).eq('ride_id',rideId).neq('driver_id',driverId);
-        await travelSupabase.from('ride_driver_acceptances').update({status:'selected'}).eq('ride_id',rideId).eq('driver_id',driverId);
-
-        // 3. Create travel_trips record
-        const {data:newTrip, error:tripErr} = await travelSupabase.from('travel_trips').insert([{
-            ride_request_id: rideId,
-            passenger_id: currentUser.id,
-            driver_id: driverId,
-            from_city: rideReq.from_city,
-            to_city: rideReq.to_city,
-            vehicle_category: rideReq.vehicle_category,
-            final_price: rideReq.estimated_price,
-            status: 'driver_selected',
-            created_at: new Date().toISOString()
-        }]).select().single();
-
-        if (tripErr) {
-            console.warn('Could not create travel_trips record:', tripErr);
-        } else if (newTrip) {
-            localStorage.setItem('tarhal_active_trip_id', newTrip.id);
+        const token = localStorage.getItem('tarhal_session_token') || localStorage.getItem('session_token') || '';
+        const response = await fetch('/api/travel-platform', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': token ? `Bearer ${token}` : ''
+            },
+            body: JSON.stringify({
+                action: 'select_driver',
+                rideId,
+                driverId,
+                passengerId: currentUser.id
+            })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success || !result.trip) {
+            throw new Error(result.error || 'تعذر إتمام اختيار السائق');
         }
+
+        const selectedTrip = result.trip;
+        localStorage.setItem('tarhal_active_trip_id', selectedTrip.id);
 
         sendTravelPush({
             type: 'DRIVER_SELECTED',
-            driverId: driverId,
-            rideId: rideId,
-            fromCity: rideReq.from_city,
-            toCity: rideReq.to_city
+            driverId,
+            rideId,
+            fromCity: selectedTrip.from_city,
+            toCity: selectedTrip.to_city
         });
 
         closeDriverOffers();
-        showNotification(`تم اختيار السائق ${driverInfo.full_name} بنجاح! تواصلا بأمان.`, 'success');
-
-        // Show the permanent active trip modal
-        const tripToShow = newTrip || {
-            id: 'temp', ride_request_id: rideId, passenger_id: currentUser.id, driver_id: driverId,
-            from_city: rideReq.from_city, to_city: rideReq.to_city, vehicle_category: rideReq.vehicle_category,
-            final_price: rideReq.estimated_price, status: 'driver_selected'
-        };
-        await showActiveTripModal(tripToShow);
+        showNotification('تم اختيار السائق بنجاح', 'success');
+        await showActiveTripModal(selectedTrip);
         await loadPassengerRides();
-
     } catch(err) {
         console.error('Error selecting driver:', err);
         showNotification('خطأ في اختيار السائق: ' + err.message, 'error');
