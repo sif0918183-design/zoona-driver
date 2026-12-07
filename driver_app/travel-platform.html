@@ -1349,7 +1349,7 @@ async function handleHashRouting() {
         if (button) await showTab(tabId, button);
 
         try {
-            const {data:ride} = await travelSupabase.from('ride_requests').select('*').eq('id', rideId).single();
+            const {data:ride} = await travelSupabase.from('ride_requests').select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed').eq('id', rideId).single();
             if (ride) {
                 const isCommissionHeld = ride.commission_status === 'held' || ride.status === 'confirmed' || ride.status === 'in_progress';
                 if (userType === 'passenger') {
@@ -1653,7 +1653,7 @@ async function fetchAndShowActiveTripFromDB() {
         if (userType === 'driver') {
             const { data: activeRides } = await travelSupabase
                 .from('ride_requests')
-                .select('*')
+                .select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed')
                 .eq('driver_id', currentUser.id)
                 .in('status', ['driver_selected', 'in_progress'])
                 .eq('commission_status', 'held')
@@ -1694,7 +1694,7 @@ async function showActiveTripModal(trip) {
     // Fetch related ride_request for full details
     let rideReq = null;
     if (trip.ride_request_id) {
-        const {data} = await travelSupabase.from('ride_requests').select('*').eq('id',trip.ride_request_id).single();
+        const {data} = await travelSupabase.from('ride_requests').select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed').eq('id',trip.ride_request_id).single();
         rideReq = data;
     }
 
@@ -2697,7 +2697,7 @@ async function loadPassengerRides() {
     try {
         const {data:requests, error} = await travelSupabase
             .from('ride_requests')
-            .select('*')
+            .select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed')
             .eq('customer_id', currentUser.id)
             .order('created_at', {ascending:false});
 
@@ -3097,8 +3097,7 @@ async function loadAvailableRides() {
             return;
         }
 
-        const {data:requests, error} = await travelSupabase
-            .from('ride_requests').select('*').eq('status','pending').order('created_at',{ascending:false});
+        const { data: requests, error } = await travelSupabase.rpc('get_pending_travel_requests', { p_limit: 100 });
 
         if (error) throw error;
 
@@ -3278,7 +3277,7 @@ async function checkDriverTravelNotices() {
         // Query ride_requests where driver is selected or in progress
         const { data: rides } = await travelSupabase
             .from('ride_requests')
-            .select('*')
+            .select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed')
             .eq('driver_id', currentUser.id)
             .in('status', ['driver_selected', 'confirmed', 'in_progress', 'awaiting_driver_acceptance']);
 
@@ -3541,7 +3540,7 @@ async function loadDriverRides() {
 
         // Also from ride_requests where driver_id = me
         const {data:reqs} = await travelSupabase
-            .from('ride_requests').select('*').eq('driver_id',currentUser.id).order('created_at',{ascending:false});
+            .from('ride_requests').select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed').eq('driver_id',currentUser.id).order('created_at',{ascending:false});
 
         const combined = [];
         const seenIds = new Set();
