@@ -703,219 +703,32 @@ export default async function handler(req, res) {
         // --- 5. PASSENGER SELECTS FINAL DRIVER ---
         if (action === 'select_driver') {
             const { rideId, driverId, passengerId } = req.body;
-
             if (!rideId || !driverId || !passengerId) {
                 return res.status(400).json({ success: false, error: 'rideId, driverId, and passengerId are required' });
             }
-
-            // التحقق من الصلاحيات: راكب ومطابق للـ passengerId
             if (!session || session.role !== 'passenger' || String(session.id).trim() !== String(passengerId).trim()) {
                 return res.status(403).json({ success: false, error: 'غير مصرح: لا يمكنك اختيار سائق باسم راكب آخر' });
             }
 
-            // Get driver details
-            const { data: driver, error: driverLookupError } = await supabase
-                .from('drivers')
-                .select('full_name, phone, car_type, car_model, balance, is_active, is_approved, is_banned, ban_until')
-                .eq('id', driverId)
-                .single();
-
-            if (driverLookupError || !driver) {
-                return res.status(400).json({ success: false, error: 'السائق المطلوب غير موجود' });
-            }
-            if (!driver.is_active || !driver.is_approved ||
-                (driver.is_banned && (!driver.ban_until || new Date(driver.ban_until) > serverTime))) {
-                return res.status(409).json({ success: false, error: 'السائق لم يعد مؤهلاً لاستلام الرحلة' });
-            }
-            if (await hasActiveLimousineContract(driverId, 'driver')) {
-                return res.status(409).json({ success: false, error: 'السائق مرتبط حالياً بعقد ليموزين ولا يمكن اختياره لرحلة سفرية' });
-            }
-
-            // Get ride request details
-            const { data: ride } = await supabase
-                .from('ride_requests')
-                .select('*')
-                .eq('id', rideId)
-                .single();
-
-            if (!ride) {
-                return res.status(400).json({ success: false, error: 'طلب الرحلة غير موجود' });
-            }
-
-            // التحقق من ملكية طلب الرحلة للراكب
-            if (ride.customer_id !== session.id) {
-                return res.status(403).json({ success: false, error: 'غير مصرح: لا يمكنك إدارة رحلة راكب آخر' });
-            }
-
-            // لا يجوز اختيار سائق لم يقبل الطلب فعلياً.
-            const { data: acceptedCandidate, error: acceptanceLookupError } = await supabase
-                .from('ride_driver_acceptances')
-                .select('id')
-                .eq('ride_id', rideId)
-                .eq('driver_id', driverId)
-                .eq('status', 'accepted')
-                .maybeSingle();
-            if (acceptanceLookupError) throw acceptanceLookupError;
-            if (!acceptedCandidate && !(ride.status === 'driver_selected' && String(ride.driver_id) === String(driverId))) {
-                return res.status(409).json({ success: false, error: 'هذا السائق لم يقبل الرحلة أو لم يعد متاحاً للاختيار' });
-            }
-
-            // Idempotency / State Guard: Check if a driver is already selected
-            if (ride.status === 'driver_selected' && ride.driver_id) {
-                if (ride.driver_id !== driverId) {
-                    return res.status(400).json({ success: false, error: 'تم اختيار سائق آخر لهذه الرحلة بالفعل.' });
-                }
-                // Already selected the same driver -> return existing trip
-                const { data: existingTrip } = await supabase
-                    .from('travel_trips')                    .select('*')
-                    .eq('ride_request_id', rideId)
-                    .maybeSingle();
-
-                return res.status(200).json({
-                    success: true,
-                    trip: existingTrip,
-                    commissionStatus: ride.commission_status || 'pending',
-                    graceUntil: ride.commission_grace_until || null,
-                    contactsRevealed: ride.contact_revealed || false
-                });
-            }
-
-            // Compare-and-set: لا تسمح باختيارين متزامنين للطلب نفسه.
-            if (ride.status !== 'pending' || ride.driver_id) {
-                return res.status(409).json({ success: false, error: 'لم يعد طلب الرحلة متاحاً للاختيار؛ يرجى تحديث القائمة' });
-            }
-            const { data: selectedRequest, error: selectRequestError } = await supabase
-                .from('ride_requests')
-                .update({
-                    status: 'driver_selected',
-                    driver_id: driverId,
-                    driver_name: driver.full_name,
-                    driver_phone: null,
-                    updated_at: serverTime.toISOString()
-                })
-                .eq('id', rideId)
-                .eq('customer_id', session.id)
-                .eq('status', 'pending')
-                .is('driver_id', null)
-                .select('id')
-                .maybeSingle();
-            if (selectRequestError) throw selectRequestError;
-            if (!selectedRequest) {
-                return res.status(409).json({ success: false, error: 'اختير سائق آخر أو تغيرت حالة الطلب؛ يرجى تحديث القائمة' });
-            }
-
-            // 2. Close acceptances for other candidates and mark the selected one.
-            const { error: rejectOthersError } = await supabase
-                .from('ride_driver_acceptances')
-                .update({ status: 'rejected', updated_at: serverTime.toISOString() })
-                .eq('ride_id', rideId)
-                .neq('driver_id', driverId)
-                .eq('status', 'accepted');
-            if (rejectOthersError) throw rejectOthersError;
-
-            const { data: selectedAcceptance, error: selectedAcceptanceError } = await supabase
-                .from('ride_driver_acceptances')
-                .update({ status: 'selected', selected_at: serverTime.toISOString(), updated_at: serverTime.toISOString() })
-                .eq('ride_id', rideId)
-                .eq('driver_id', driverId)
-                .eq('status', 'accepted')
-                .select('id')
-                .maybeSingle();
-            if (selectedAcceptanceError) throw selectedAcceptanceError;
-            if (!selectedAcceptance) {
-                return res.status(409).json({ success: false, error: 'تعذر تثبيت قبول السائق؛ يرجى تحديث الطلب' });
-            }
-
-            // 3. Create or update travel_trips record
-            const departureTime = ride.departure_time ? new Date(ride.departure_time) : new Date(serverTime.getTime() + 24 * 3600000);
-            const hoursUntilDeparture = (departureTime.getTime() - serverTime.getTime()) / (1000 * 60 * 60);
-
-            let initialCommStatus = 'pending';
-            let graceUntil = null;
-            let contactsRevealed = false;
-
-            const commissionAmount = Math.round((ride.estimated_price || 0) * settings.travel_commission_rate / 100);
-
-            // Check if already inside last 10 hours -> Execute HOLD_COMMISSION via RPC
-            if (hoursUntilDeparture <= settings.commission_hold_hours) {
-                const { data: rpcRes, error: rpcErr } = await supabase.rpc('process_travel_financial_transaction', {
-                    p_action: 'HOLD_COMMISSION',
+            // Selection, acceptance updates, trip creation and any due commission hold
+            // are committed together by one database transaction.
+            const { data: selectionResult, error: selectionError } = await supabase.rpc(
+                'tracka_select_travel_driver_atomic',
+                {
                     p_ride_id: rideId,
                     p_driver_id: driverId,
-                    p_trip_id: null
-                });
-
-                if (!rpcErr && rpcRes) {
-                    if (rpcRes.result === 'commission_held') {
-                        initialCommStatus = 'held';
-                        contactsRevealed = true;
-                    } else if (rpcRes.result === 'grace_period_started') {
-                        initialCommStatus = 'grace_period';
-                        graceUntil = rpcRes.graceUntil;
-                        contactsRevealed = false;
-                    }
+                    p_passenger_id: session.id,
+                    p_commission_hold_hours: settings.commission_hold_hours
                 }
+            );
+            if (selectionError) throw selectionError;
+            if (!selectionResult || selectionResult.success !== true) {
+                return res.status(409).json({
+                    success: false,
+                    error: selectionResult?.error || 'تعذر اختيار السائق؛ يرجى تحديث الطلب'
+                });
             }
-
-            // Upsert travel_trips with unique constraint fallback
-            let trip = null;
-            const tripPayload = {
-                ride_request_id: rideId,
-                driver_id: driverId,
-                passenger_id: passengerId,
-                from_city: ride.from_city,
-                to_city: ride.to_city,
-                final_price: ride.estimated_price,
-                status: 'driver_selected',
-                car_type: driver.car_type,
-                car_model: driver.car_model,
-                departure_time: departureTime.toISOString(),
-                commission_status: initialCommStatus,
-                commission_amount: commissionAmount,
-                commission_grace_until: graceUntil,
-                contact_revealed: contactsRevealed,
-                updated_at: serverTime.toISOString()
-            };
-
-            const { data: upsertedTrip, error: upsertErr } = await supabase
-                .from('travel_trips')
-                .upsert([tripPayload], { onConflict: 'ride_request_id' })
-                .select()
-                .maybeSingle();
-
-            if (!upsertErr && upsertedTrip) {
-                trip = upsertedTrip;
-            } else {
-                // Fallback to update if unique constraint conflict or existing record
-                const { data: updatedTrip, error: uErr } = await supabase
-                    .from('travel_trips')
-                    .update(tripPayload)
-                    .eq('ride_request_id', rideId)
-                    .select()
-                    .maybeSingle();
-
-                if (uErr) throw uErr;
-                trip = updatedTrip;
-            }
-
-            // Update contact_revealed on ride_requests
-            await supabase
-                .from('ride_requests')
-                .update({
-                    commission_status: initialCommStatus,
-                    commission_grace_until: graceUntil,
-                    contact_revealed: contactsRevealed,
-                    driver_phone: contactsRevealed ? driver.phone : null
-                })
-                .eq('id', rideId);
-
-            return res.status(200).json({
-                success: true,
-                trip,
-                commissionStatus: initialCommStatus,
-                graceUntil,
-                contactsRevealed
-            });
+            return res.status(200).json(selectionResult);
         }
 
         // --- DRIVER ARRIVAL: server-authorized trip state transition ---
@@ -926,57 +739,19 @@ export default async function handler(req, res) {
             }
             if (!tripId) return res.status(400).json({ success: false, error: 'tripId is required' });
 
-            const { data: trip, error: tripError } = await supabase
-                .from('travel_trips')
-                .select('id, driver_id, ride_request_id, status')
-                .eq('id', tripId)
-                .maybeSingle();
-            if (tripError) throw tripError;
-            if (!trip || String(trip.driver_id) !== String(session.id)) {
-                return res.status(404).json({ success: false, error: 'الرحلة غير موجودة أو لا تخص حسابك' });
+            // Both trip and request statuses change in the same database transaction.
+            const { data: arrivalResult, error: arrivalError } = await supabase.rpc(
+                'tracka_driver_arrived_atomic',
+                { p_trip_id: tripId, p_driver_id: session.id }
+            );
+            if (arrivalError) throw arrivalError;
+            if (!arrivalResult || arrivalResult.success !== true) {
+                return res.status(409).json({
+                    success: false,
+                    error: arrivalResult?.error || 'تعذر تأكيد الوصول؛ يرجى تحديث الصفحة'
+                });
             }
-            if (['completed', 'cancelled'].includes(trip.status)) {
-                return res.status(409).json({ success: false, error: 'لا يمكن بدء رحلة منتهية أو ملغاة' });
-            }
-            if (trip.status === 'in_progress') {
-                return res.status(200).json({ success: true, alreadyStarted: true });
-            }
-            if (!['driver_selected', 'confirmed'].includes(trip.status)) {
-                return res.status(409).json({ success: false, error: 'حالة الرحلة لا تسمح بتأكيد الوصول' });
-            }
-
-            const arrivalTime = serverTime.toISOString();
-            const { data: updatedTrip, error: updateTripError } = await supabase
-                .from('travel_trips')
-                .update({
-                    status: 'in_progress',
-                    trip_started_at: arrivalTime,
-                    driver_arrival_confirmed_at: arrivalTime,
-                    updated_at: arrivalTime
-                })
-                .eq('id', tripId)
-                .eq('driver_id', session.id)
-                .in('status', ['driver_selected', 'confirmed'])
-                .select('id, status, ride_request_id')
-                .maybeSingle();
-            if (updateTripError) throw updateTripError;
-            if (!updatedTrip) return res.status(409).json({ success: false, error: 'تغيرت حالة الرحلة؛ يرجى تحديث الصفحة' });
-
-            if (trip.ride_request_id) {
-                const { data: updatedRequest, error: requestError } = await supabase
-                    .from('ride_requests')
-                    .update({ status: 'in_progress', updated_at: arrivalTime })
-                    .eq('id', trip.ride_request_id)
-                    .eq('driver_id', session.id)
-                    .in('status', ['driver_selected', 'confirmed'])
-                    .select('id')
-                    .maybeSingle();
-                if (requestError) throw requestError;
-                if (!updatedRequest) {
-                    return res.status(409).json({ success: false, error: 'تغيرت حالة طلب الرحلة؛ يرجى تحديث الصفحة' });
-                }
-            }
-            return res.status(200).json({ success: true, trip: updatedTrip });
+            return res.status(200).json(arrivalResult);
         }
 
         // --- CRON BATCH AUTOMATED 10-HOUR PROCESSING ---
@@ -1261,216 +1036,72 @@ export default async function handler(req, res) {
 
         // --- 8. DRIVER CANCEL TRIP WITH PENALTY ---
         if (action === 'driver_cancel') {
-            const { tripId, driverId, finalPrice, reason } = req.body;
-
-            if (!tripId || !driverId || !finalPrice) {
-                return res.status(400).json({ success: false, error: 'tripId, driverId, and finalPrice are required' });
+            const { tripId, driverId, reason } = req.body;
+            if (!tripId || !driverId) {
+                return res.status(400).json({ success: false, error: 'tripId and driverId are required' });
             }
-
-            // التحقق من الصلاحيات: سائق ومطابق للـ driverId
-            if (!session || session.role !== 'driver' || String(session.id).trim() !== String(driverId).trim()) {
+            if (!session || session.role !== 'driver' ||
+                String(session.id).trim() !== String(driverId).trim()) {
                 return res.status(403).json({ success: false, error: 'غير مصرح: لا يمكنك إلغاء رحلة باسم سائق آخر' });
             }
 
-            // Idempotency check: Don't charge penalty twice
-            const { data: existingTrip } = await supabase
-                .from('travel_trips')
-                .select('id, driver_id, status, commission_deducted, commission_status, ride_request_id, passenger_id, from_city, to_city')
-                .eq('id', tripId)
-                .maybeSingle();
-
-            // لا نعالج الإلغاء إلا لرحلة سفر فعلية مرتبطة بالسائق في قاعدة البيانات.
-            // يمنع ذلك تمرير معرف طلب راكب مباشرةً كـ tripId لإلغاء طلبه.
-            if (!existingTrip || String(existingTrip.driver_id || '') !== String(session.id)) {
-                return res.status(403).json({ success: false, error: 'غير مصرح: هذه الرحلة غير مرتبطة بحسابك' });
+            // Penalty/refund state, trip cancellation, request cancellation and
+            // violation logging are committed or rolled back together.
+            const { data: cancelResult, error: cancelError } = await supabase.rpc(
+                'tracka_driver_cancel_trip_atomic',
+                { p_trip_id: tripId, p_driver_id: session.id, p_reason: reason || null }
+            );
+            if (cancelError) throw cancelError;
+            if (!cancelResult || cancelResult.success !== true) {
+                return res.status(409).json({
+                    success: false,
+                    error: cancelResult?.error || 'تعذر إلغاء الرحلة؛ لم يتم اعتماد العملية'
+                });
             }
-
-            if (existingTrip.status === 'cancelled') {
-                return res.status(200).json({ success: true, message: 'الرحلة ملغاة بالفعل' });
-            }
-            if (!['driver_selected', 'in_progress'].includes(existingTrip.status)) {
-                return res.status(409).json({ success: false, error: 'لا يمكن إلغاء الرحلة في حالتها الحالية' });
-            }
-
-            const targetRideReqId = existingTrip.ride_request_id;
-            let penaltyCharged = 0;
-
-            const { data: rpcRes, error: rpcErr } = await supabase.rpc('process_travel_financial_transaction', {
-                p_action: 'CHARGE_PENALTY',
-                p_ride_id: targetRideReqId,
-                p_driver_id: driverId,
-                p_trip_id: tripId || null
-            });
-
-            if (rpcErr) throw rpcErr;
-            if (!rpcRes || rpcRes.success !== true) {
-                return res.status(409).json({ success: false, error: rpcRes?.error || 'تعذر تطبيق الغرامة؛ لم يتم إلغاء الرحلة' });
-            }
-            penaltyCharged = rpcRes.amount || 0;
-
-            // لا نغير حالة الرحلة إلا بعد نجاح المعاملة المالية، وبمعرف السائق الموثق.
-            const { data: trip, error: tripErr } = await supabase
-                .from('travel_trips')
-                .update({
-                    status: 'cancelled',
-                    cancelled_by: 'driver',
-                    cancelled_at: serverTime.toISOString(),
-                    cancellation_reason: reason || 'إلغاء من السائق',
-                    commission_status: 'forfeited',
-                    commission_deducted: true,
-                    commission_amount: penaltyCharged,
-                    updated_at: serverTime.toISOString()
-                })
-                .eq('id', tripId)
-                .eq('driver_id', session.id)
-                .in('status', ['driver_selected', 'in_progress'])
-                .select()
-                .maybeSingle();
-
-            if (tripErr) throw tripErr;
-            if (!trip) return res.status(409).json({ success: false, error: 'تغيرت حالة الرحلة؛ أعد تحميلها' });
-
-            const { error: requestUpdateError } = await supabase
-                .from('ride_requests')
-                .update({
-                    status: 'cancelled',
-                    commission_status: 'forfeited',
-                    updated_at: serverTime.toISOString()
-                })
-                .eq('id', targetRideReqId)
-                .eq('driver_id', session.id);
-            if (requestUpdateError) throw requestUpdateError;
-
-            // Log driver violation
-            await supabase
-                .from('driver_violations')
-                .insert([{
-                    driver_id: driverId,
-                    trip_id: tripId,
-                    violation_type: 'driver_cancelled_after_contact',
-                    description: `إلغاء رحلة السفر رقم ${tripId} بعد الموافقة عليها`,
-                    penalty_amount: penaltyCharged,
-                    penalty_applied: penaltyCharged > 0
-                }]);
-
             return res.status(200).json({
                 success: true,
-                penalty: penaltyCharged,
-                passengerId: trip?.passenger_id || existingTrip?.passenger_id,
-                rideReqId: targetRideReqId,
-                fromCity: trip?.from_city || existingTrip?.from_city,
-                toCity: trip?.to_city || existingTrip?.to_city
+                penalty: cancelResult.penalty || 0,
+                passengerId: cancelResult.passengerId,
+                rideReqId: cancelResult.rideReqId,
+                fromCity: cancelResult.fromCity,
+                toCity: cancelResult.toCity
             });
         }
 
         // --- 9. COMPLETE TRIP ---
         if (action === 'complete_trip') {
-            const { tripId, rideId, driverId, finalPrice } = req.body;
-
-            // التحقق من الصلاحيات: سائق حصراً
+            const { tripId, rideId, driverId } = req.body;
             if (!session || session.role !== 'driver') {
                 return res.status(403).json({ success: false, error: 'غير مصرح: السائقون فقط يمكنهم إكمال الرحلة' });
             }
-
             if (!tripId && !rideId) {
                 return res.status(400).json({ success: false, error: 'tripId or rideId is required' });
-            }
-
-            let trip = null;
-            if (tripId) {
-                const { data: tData } = await supabase
-                    .from('travel_trips')
-                    .select('*')
-                    .eq('id', tripId)
-                    .maybeSingle();
-                trip = tData;
-            }
-
-            const targetRideId = rideId || trip?.ride_request_id;
-            if (!trip && targetRideId) {
-                const { data: tData } = await supabase
-                    .from('travel_trips')
-                    .select('*')
-                    .eq('ride_request_id', targetRideId)
-                    .maybeSingle();
-                trip = tData;
-            }
-
-            let rideReq = null;
-            if (targetRideId) {
-                const { data: rData } = await supabase
-                    .from('ride_requests')
-                    .select('*')
-                    .eq('id', targetRideId)
-                    .maybeSingle();
-                rideReq = rData;
-            }
-
-            if (!trip && !rideReq) {
-                return res.status(400).json({ success: false, error: 'الرحلة غير موجودة' });
-            }
-
-            // مصدر هوية السائق هو سجل الرحلة/الطلب فقط؛ لا نثق بالمعرف القادم من العميل.
-            const persistedDriverId = trip?.driver_id || rideReq?.driver_id;
-            if (!persistedDriverId || String(persistedDriverId) !== String(session.id)) {
-                return res.status(403).json({ success: false, error: 'غير مصرح: لا يمكنك إكمال رحلة غير مرتبطة بحسابك' });
             }
             if (driverId && String(driverId) !== String(session.id)) {
                 return res.status(403).json({ success: false, error: 'معرف السائق المرسل لا يطابق الجلسة الحالية' });
             }
-            if (trip && rideReq && String(trip.ride_request_id) !== String(rideReq.id)) {
-                return res.status(409).json({ success: false, error: 'بيانات الرحلة وطلب السفر غير متطابقة' });
-            }
-            if (trip && !['in_progress'].includes(trip.status)) {
-                return res.status(409).json({ success: false, error: 'لا يمكن إكمال الرحلة قبل تسجيل بدء الرحلة' });
-            }
-            const activeDriverId = persistedDriverId;
-            if (trip?.driver_id && rideReq?.driver_id && String(trip.driver_id) !== String(rideReq.driver_id)) {
-                return res.status(409).json({ success: false, error: 'تعارض في بيانات السائق المرتبط بالرحلة' });
-            }
-            if (trip?.ride_request_id && rideId && String(trip.ride_request_id) !== String(rideId)) {
-                return res.status(400).json({ success: false, error: 'معرف طلب السفر لا يطابق الرحلة المحددة' });
-            }
-            if (!targetRideId) {
-                return res.status(400).json({ success: false, error: 'طلب السفر المرتبط بالرحلة غير موجود' });
-            }
 
-            const price = Number(finalPrice ?? trip?.final_price ?? rideReq?.estimated_price ?? 0);
-            if (!Number.isFinite(price) || price <= 0) {
-                return res.status(400).json({ success: false, error: 'قيمة الرحلة غير صالحة لإتمام التسوية' });
-            }
-            const commission = Math.round(price * settings.travel_commission_rate / 100);
-
-            // لا نعلن اكتمال الرحلة قبل التأكد من نجاح التسوية المالية.
-            const alreadyDeducted = await isCommissionAlreadyDeducted(activeDriverId, targetRideId, trip?.id);
-            let deductedAmount = 0;
-            if (!alreadyDeducted) {
-                const { data: rpcRes, error: rpcErr } = await supabase.rpc('process_travel_financial_transaction', {
-                    p_action: 'HOLD_COMMISSION',
-                    p_ride_id: targetRideId,
-                    p_driver_id: activeDriverId,
-                    p_trip_id: trip?.id || null
-                });
-                if (rpcErr) throw rpcErr;
-                if (!rpcRes || rpcRes.success !== true) {
-                    return res.status(409).json({ success: false, error: rpcRes?.error || 'تعذرت تسوية العمولة؛ لم يتم إكمال الرحلة' });
+            // Commission settlement and both completion states are one transaction.
+            // The database uses persisted trip/request values, never a client-supplied price.
+            const { data: completionResult, error: completionError } = await supabase.rpc(
+                'tracka_complete_travel_trip_atomic',
+                {
+                    p_trip_id: tripId || null,
+                    p_ride_id: rideId || null,
+                    p_driver_id: session.id
                 }
-                if (rpcRes.result === 'commission_held') deductedAmount = rpcRes.amount || commission;
+            );
+            if (completionError) throw completionError;
+            if (!completionResult || completionResult.success !== true) {
+                return res.status(409).json({
+                    success: false,
+                    error: completionResult?.error || 'تعذر إكمال الرحلة؛ لم يتم اعتماد العملية'
+                });
             }
-
-            // بعد نجاح التسوية فقط، حدّث سجلات الرحلة المحددة دون لمس رحلات أخرى للسائق.
-            if (trip?.id) {
-                const { error: tripUpdateError } = await supabase.from('travel_trips')
-                    .update({ status: 'completed', commission_status: 'held', updated_at: serverTime.toISOString() })
-                    .eq('id', trip.id).eq('driver_id', activeDriverId);
-                if (tripUpdateError) throw tripUpdateError;
-            }
-            const { error: requestUpdateError } = await supabase.from('ride_requests')
-                .update({ status: 'completed', commission_status: 'held', updated_at: serverTime.toISOString() })
-                .eq('id', targetRideId).eq('driver_id', activeDriverId);
-            if (requestUpdateError) throw requestUpdateError;
-
-            return res.status(200).json({ success: true, commission: deductedAmount });
+            return res.status(200).json({
+                success: true,
+                commission: completionResult.commission || 0
+            });
         }
 
         // --- 10. GET TRIP PASSENGER DETAILS (RESTRICTED CONTACT REVEAL) ---
