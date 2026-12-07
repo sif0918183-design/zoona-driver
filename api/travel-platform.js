@@ -740,6 +740,19 @@ export default async function handler(req, res) {
                 return res.status(403).json({ success: false, error: 'غير مصرح: لا يمكنك إدارة رحلة راكب آخر' });
             }
 
+            // لا يجوز اختيار سائق لم يقبل الطلب فعلياً.
+            const { data: acceptedCandidate, error: acceptanceLookupError } = await supabase
+                .from('ride_driver_acceptances')
+                .select('id')
+                .eq('ride_id', rideId)
+                .eq('driver_id', driverId)
+                .eq('status', 'accepted')
+                .maybeSingle();
+            if (acceptanceLookupError) throw acceptanceLookupError;
+            if (!acceptedCandidate && !(ride.status === 'driver_selected' && String(ride.driver_id) === String(driverId))) {
+                return res.status(409).json({ success: false, error: 'هذا السائق لم يقبل الرحلة أو لم يعد متاحاً للاختيار' });
+            }
+
             // Idempotency / State Guard: Check if a driver is already selected
             if (ride.status === 'driver_selected' && ride.driver_id) {
                 if (ride.driver_id !== driverId) {
@@ -760,8 +773,11 @@ export default async function handler(req, res) {
                 });
             }
 
-            // 1. Update ride_requests
-            await supabase
+            // Compare-and-set: لا تسمح باختيارين متزامنين للطلب نفسه.
+            if (ride.status !== 'pending' || ride.driver_id) {
+                return res.status(409).json({ success: false, error: 'لم يعد طلب الرحلة متاحاً للاختيار؛ يرجى تحديث القائمة' });
+            }
+            const { data: selectedRequest, error: selectRequestError } = await supabase
                 .from('ride_requests')
                 .update({
                     status: 'driver_selected',
@@ -770,20 +786,38 @@ export default async function handler(req, res) {
                     driver_phone: null,
                     updated_at: serverTime.toISOString()
                 })
-                .eq('id', rideId);
+                .eq('id', rideId)
+                .eq('customer_id', session.id)
+                .eq('status', 'pending')
+                .is('driver_id', null)
+                .select('id')
+                .maybeSingle();
+            if (selectRequestError) throw selectRequestError;
+            if (!selectedRequest) {
+                return res.status(409).json({ success: false, error: 'اختير سائق آخر أو تغيرت حالة الطلب؛ يرجى تحديث القائمة' });
+            }
 
-            // 2. Close acceptances for other candidates
-            await supabase
+            // 2. Close acceptances for other candidates and mark the selected one.
+            const { error: rejectOthersError } = await supabase
                 .from('ride_driver_acceptances')
-                .update({ status: 'rejected' })
+                .update({ status: 'rejected', updated_at: serverTime.toISOString() })
                 .eq('ride_id', rideId)
-                .neq('driver_id', driverId);
+                .neq('driver_id', driverId)
+                .eq('status', 'accepted');
+            if (rejectOthersError) throw rejectOthersError;
 
-            await supabase
+            const { data: selectedAcceptance, error: selectedAcceptanceError } = await supabase
                 .from('ride_driver_acceptances')
-                .update({ status: 'selected' })
+                .update({ status: 'selected', selected_at: serverTime.toISOString(), updated_at: serverTime.toISOString() })
                 .eq('ride_id', rideId)
-                .eq('driver_id', driverId);
+                .eq('driver_id', driverId)
+                .eq('status', 'accepted')
+                .select('id')
+                .maybeSingle();
+            if (selectedAcceptanceError) throw selectedAcceptanceError;
+            if (!selectedAcceptance) {
+                return res.status(409).json({ success: false, error: 'تعذر تثبيت قبول السائق؛ يرجى تحديث الطلب' });
+            }
 
             // 3. Create or update travel_trips record
             const departureTime = ride.departure_time ? new Date(ride.departure_time) : new Date(serverTime.getTime() + 24 * 3600000);
