@@ -876,6 +876,57 @@ export default async function handler(req, res) {
             });
         }
 
+        // --- DRIVER ARRIVAL: server-authorized trip state transition ---
+        if (action === 'driver_arrived') {
+            const { tripId } = req.body;
+            if (!session || session.role !== 'driver' || !session.id) {
+                return res.status(403).json({ success: false, error: 'غير مصرح: تأكيد الوصول متاح للسائق فقط' });
+            }
+            if (!tripId) return res.status(400).json({ success: false, error: 'tripId is required' });
+
+            const { data: trip, error: tripError } = await supabase
+                .from('travel_trips')
+                .select('id, driver_id, ride_request_id, status')
+                .eq('id', tripId)
+                .maybeSingle();
+            if (tripError) throw tripError;
+            if (!trip || String(trip.driver_id) !== String(session.id)) {
+                return res.status(404).json({ success: false, error: 'الرحلة غير موجودة أو لا تخص حسابك' });
+            }
+            if (['completed', 'cancelled'].includes(trip.status)) {
+                return res.status(409).json({ success: false, error: 'لا يمكن بدء رحلة منتهية أو ملغاة' });
+            }
+            if (trip.status === 'in_progress') {
+                return res.status(200).json({ success: true, alreadyStarted: true });
+            }
+
+            const arrivalTime = serverTime.toISOString();
+            const { data: updatedTrip, error: updateTripError } = await supabase
+                .from('travel_trips')
+                .update({
+                    status: 'in_progress',
+                    trip_started_at: arrivalTime,
+                    driver_arrival_confirmed_at: arrivalTime,
+                    updated_at: arrivalTime
+                })
+                .eq('id', tripId)
+                .eq('driver_id', session.id)
+                .select('id, status, ride_request_id')
+                .maybeSingle();
+            if (updateTripError) throw updateTripError;
+            if (!updatedTrip) return res.status(409).json({ success: false, error: 'تغيرت حالة الرحلة؛ يرجى تحديث الصفحة' });
+
+            if (trip.ride_request_id) {
+                const { error: requestError } = await supabase
+                    .from('ride_requests')
+                    .update({ status: 'in_progress', updated_at: arrivalTime })
+                    .eq('id', trip.ride_request_id)
+                    .eq('driver_id', session.id);
+                if (requestError) throw requestError;
+            }
+            return res.status(200).json({ success: true, trip: updatedTrip });
+        }
+
         // --- CRON BATCH AUTOMATED 10-HOUR PROCESSING ---
         if (action === 'cron_process_10h') {
             const tenHoursPlusMargin = new Date(serverTime.getTime() + (settings.commission_hold_hours + 1) * 3600000).toISOString();
