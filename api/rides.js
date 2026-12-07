@@ -54,6 +54,82 @@ export default async function handler(req, res) {
             return res.status(400).json({ success: false, error: 'Action is required' });
         }
 
+        // --- PASSENGER SEARCH STATE: server-authorized writes only ---
+        if (action === 'passenger_search_update') {
+            if (!session || session.role !== 'passenger') {
+                return res.status(403).json({ success: false, error: 'غير مصرح: هذه العملية متاحة للراكب صاحب الطلب فقط' });
+            }
+            const { rideId, operation, driverId, notificationId } = req.body;
+            if (!rideId || !operation) return res.status(400).json({ success: false, error: 'rideId and operation are required' });
+
+            const { data: ride, error: rideError } = await supabase
+                .from('rides').select('id, passenger_id, status, driver_id').eq('id', rideId).maybeSingle();
+            if (rideError) throw rideError;
+            if (!ride || String(ride.passenger_id) !== String(session.id)) {
+                return res.status(404).json({ success: false, error: 'الرحلة غير موجودة أو لا تخص حسابك' });
+            }
+
+            let update;
+            let query;
+            if (operation === 'assign_candidate') {
+                if (!driverId || !['searching', 'awaiting_driver_acceptance'].includes(ride.status)) {
+                    return res.status(409).json({ success: false, error: 'حالة الرحلة لا تسمح بتعيين هذا السائق' });
+                }
+                const { data: candidate, error: driverError } = await supabase
+                    .from('drivers')
+                    .select('id, full_name, phone, whatsapp_number, is_active, is_approved, is_online, is_available, is_banned')
+                    .eq('id', driverId).maybeSingle();
+                if (driverError) throw driverError;
+                if (!candidate || candidate.is_active !== true || candidate.is_approved !== true ||
+                    candidate.is_online !== true || candidate.is_available !== true || candidate.is_banned === true) {
+                    return res.status(403).json({ success: false, error: 'السائق المختار غير متاح حالياً' });
+                }
+                update = {
+                    driver_id: candidate.id,
+                    driver_name: candidate.full_name,
+                    driver_phone: candidate.phone || candidate.whatsapp_number,
+                    status: 'awaiting_driver_acceptance',
+                    notification_sent: true,
+                    notification_id: notificationId || null,
+                    previous_driver_id: ride.driver_id || null,
+                    driver_rejected: false,
+                    updated_at: new Date().toISOString()
+                };
+                query = supabase.from('rides').update(update)
+                    .eq('id', rideId).eq('passenger_id', session.id)
+                    .in('status', ['searching', 'awaiting_driver_acceptance']);
+            } else if (operation === 'reset_candidate') {
+                if (!driverId || ride.status !== 'awaiting_driver_acceptance' || String(ride.driver_id) !== String(driverId)) {
+                    return res.status(409).json({ success: false, error: 'تغيرت حالة السائق المرشح؛ أعد تحميل حالة الرحلة' });
+                }
+                update = {
+                    driver_id: null, driver_name: null, driver_phone: null,
+                    status: 'searching', driver_rejected: false, updated_at: new Date().toISOString()
+                };
+                query = supabase.from('rides').update(update)
+                    .eq('id', rideId).eq('passenger_id', session.id)
+                    .eq('driver_id', driverId).eq('status', 'awaiting_driver_acceptance');
+            } else if (operation === 'no_drivers_found') {
+                if (!['searching', 'awaiting_driver_acceptance'].includes(ride.status)) {
+                    return res.status(409).json({ success: false, error: 'لا يمكن إنهاء البحث في الحالة الحالية' });
+                }
+                update = {
+                    status: 'no_drivers_found', search_ended_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString()
+                };
+                query = supabase.from('rides').update(update)
+                    .eq('id', rideId).eq('passenger_id', session.id)
+                    .in('status', ['searching', 'awaiting_driver_acceptance']);
+            } else {
+                return res.status(400).json({ success: false, error: 'عملية تحديث البحث غير معروفة' });
+            }
+
+            const { data: updatedRide, error: updateError } = await query.select().maybeSingle();
+            if (updateError) throw updateError;
+            if (!updatedRide) return res.status(409).json({ success: false, error: 'تعذر تحديث الرحلة بسبب تغير حالتها؛ أعد المحاولة' });
+            return res.status(200).json({ success: true, ride: updatedRide });
+        }
+
         // --- 1. CREATE RIDE ---
         if (action === 'create') {
             const {
