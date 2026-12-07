@@ -1348,7 +1348,7 @@ async function handleHashRouting() {
         if (button) await showTab(tabId, button);
 
         try {
-            const {data:ride} = await travelSupabase.from('ride_requests').select('*').eq('id', rideId).single();
+            const {data:ride} = await travelSupabase.from('ride_requests').select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed').eq('id', rideId).single();
             if (ride) {
                 const isCommissionHeld = ride.commission_status === 'held' || ride.status === 'confirmed' || ride.status === 'in_progress';
                 if (userType === 'passenger') {
@@ -1543,7 +1543,7 @@ async function showActiveTripModal(trip) {
     // Fetch related ride_request for full details
     let rideReq = null;
     if (trip.ride_request_id) {
-        const {data} = await travelSupabase.from('ride_requests').select('*').eq('id',trip.ride_request_id).single();
+        const {data} = await travelSupabase.from('ride_requests').select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed').eq('id',trip.ride_request_id).single();
         rideReq = data;
     }
 
@@ -2494,7 +2494,6 @@ document.getElementById('ride-request-form')?.addEventListener('submit', async f
         }
 
         const data = resData.ride;
-        if (data?.id) await syncPassengerIdFromWhatsApp(data.id, currentUser.phone);
 
         sendTravelPush({
             type: 'NEW_TRAVEL_REQUEST',
@@ -2519,22 +2518,6 @@ document.getElementById('ride-request-form')?.addEventListener('submit', async f
         btn.innerHTML = '<i class="ph-light ph-paper-plane-tilt"></i> نشر طلب الرحلة';
     }
 });
-
-// ============================================
-// SYNC PASSENGER ID (preserved as-is)
-// ============================================
-async function syncPassengerIdFromWhatsApp(rideId, whatsappNumber) {
-    try {
-        const {data:customerData, error:fetchError} = await travelSupabase
-            .from('customers').select('id').eq('phone', whatsappNumber).single();
-        if (fetchError) return;
-        if (customerData && customerData.id) {
-            await travelSupabase.from('ride_requests').update({customer_id: customerData.id}).eq('id', rideId);
-        }
-    } catch(err) {
-        console.error('Error in syncPassengerIdFromWhatsApp:', err);
-    }
-}
 
 // ============================================
 // PASSENGER RIDES
@@ -2603,7 +2586,7 @@ async function loadPassengerRides() {
     try {
         const {data:requests, error} = await travelSupabase
             .from('ride_requests')
-            .select('*')
+            .select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed')
             .eq('customer_id', currentUser.id)
             .order('created_at', {ascending:false});
 
@@ -3143,8 +3126,7 @@ async function loadAvailableRides() {
             return;
         }
 
-        const {data:requests, error} = await travelSupabase
-            .from('ride_requests').select('*').eq('status','pending').order('created_at',{ascending:false});
+        const { data: requests, error } = await travelSupabase.rpc('get_pending_travel_requests', { p_limit: 100 });
 
         if (error) throw error;
 
@@ -3402,7 +3384,7 @@ async function loadDriverRides() {
 
         // Also from ride_requests where driver_id = me
         const {data:reqs} = await travelSupabase
-            .from('ride_requests').select('*').eq('driver_id',currentUser.id).order('created_at',{ascending:false});
+            .from('ride_requests').select('id,customer_id,passenger_name,from_city,to_city,vehicle_category,estimated_price,notes,status,driver_id,driver_name,accepted_at,created_at,updated_at,final_price,travel_trip_id,departure_time,commission_status,commission_grace_until,contact_revealed').eq('driver_id',currentUser.id).order('created_at',{ascending:false});
 
         const combined = [];
         const seenIds = new Set();
