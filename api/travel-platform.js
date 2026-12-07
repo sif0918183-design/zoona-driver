@@ -547,7 +547,7 @@ export default async function handler(req, res) {
             // Fetch driver details
             const { data: driver, error: dErr } = await supabase
                 .from('drivers')
-                .select('id, is_active, is_banned, ban_until, balance, car_type')
+                .select('id, is_active, is_approved, is_banned, ban_until, balance, car_type')
                 .eq('id', driverId)
                 .single();
 
@@ -555,8 +555,9 @@ export default async function handler(req, res) {
                 return res.status(400).json({ success: false, error: 'السائق غير مسجل في النظام' });
             }
 
-            if (!driver.is_active || (driver.is_banned && driver.ban_until && new Date(driver.ban_until) > serverTime)) {
-                return res.status(403).json({ success: false, error: 'حسابك معلق أو محظور حالياً من استقبال الرحلات' });
+            if (!driver.is_active || !driver.is_approved ||
+                (driver.is_banned && (!driver.ban_until || new Date(driver.ban_until) > serverTime))) {
+                return res.status(403).json({ success: false, error: 'حسابك غير معتمد أو معلق أو محظور حالياً من استقبال الرحلات' });
             }
 
             // Fetch ride details
