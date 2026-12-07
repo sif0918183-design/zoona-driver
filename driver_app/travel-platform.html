@@ -3204,21 +3204,27 @@ function startChatBeforeAccept(rideId, passengerName) {
 // ============================================
 async function driverAcceptsRide(rideId) {
     try {
-        // Check for active trip in travel_trips first
-        const {data:activeTrips} = await travelSupabase
-            .from('travel_trips').select('*').eq('driver_id',currentUser.id).in('status',['driver_selected','in_progress']);
+        const { data: activeTrips, error: activeTripsError } = await travelSupabase
+            .from('travel_trips')
+            .select('id,status,departure_time')
+            .eq('driver_id', currentUser.id)
+            .in('status', ['driver_selected','in_progress']);
 
-        const activeTripIn10hPhase = (activeTrips || []).find(t => isTripInFinalActivePhase(t));
-
-        if (activeTripIn10hPhase) {
+        if (activeTripsError) throw activeTripsError;
+        const activeTrip = (activeTrips || []).find(t => isTripInFinalActivePhase(t));
+        if (activeTrip) {
             showNotification('لديك رحلة سارية، يجب إكمالها أولاً', 'warning');
             await checkForActiveTripOnLoad();
             return;
         }
 
-        // Check balance
-        const {data:driver} = await travelSupabase.from('drivers').select('balance').eq('id',currentUser.id).single();
-        if (!driver || driver.balance < STOP_BALANCE_THRESHOLD) {
+        const { data: driver, error: driverError } = await travelSupabase
+            .from('drivers')
+            .select('balance')
+            .eq('id', currentUser.id)
+            .single();
+        if (driverError) throw driverError;
+        if (!driver || Number(driver.balance || 0) < STOP_BALANCE_THRESHOLD) {
             showNotification('رصيدك غير كافٍ، يرجى شحن الرصيد', 'error');
             return;
         }
@@ -3248,22 +3254,8 @@ async function driverAcceptsRide(rideId) {
             showNotification(result.message || 'لقد قبلت هذه الرحلة مسبقاً', 'info');
         }
         await loadAvailableRides();
-            return;
-        }
-
-        await travelSupabase.from('ride_driver_acceptances').insert([{
-            ride_id: rideId,
-            driver_id: currentUser.id,
-            status: 'accepted',
-            accepted_at: new Date().toISOString()
-        }]);
-
-        sendTravelPush({ type: 'DRIVER_OFFER', rideId: rideId });
-
-        const driverNumber = (existing?.length || 0) + 1;
-        showNotification(`تم قبول الرحلة! أنت السائق رقم ${driverNumber}`, 'success');
-        await loadAvailableRides();
-    } catch(err) {
+    } catch (err) {
+        console.error('Driver travel acceptance error:', err);
         showNotification('خطأ في قبول الرحلة: ' + err.message, 'error');
     }
 }
