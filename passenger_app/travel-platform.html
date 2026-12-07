@@ -1787,20 +1787,18 @@ function renderPassengerTripActions(trip) {
 async function driverArrivedAtPassenger(tripId) {
     if (!confirm('هل وصلت فعلاً لمكان الراكب؟')) return;
     try {
-        const {error} = await travelSupabase
-            .from('travel_trips')
-            .update({
-                status: 'in_progress',
-                trip_started_at: new Date().toISOString(),
-                driver_arrival_confirmed_at: new Date().toISOString()
-            })
-            .eq('id', tripId);
-
-        if (error) throw error;
-
-        // Also update ride_requests
-        if (activeTripData?.ride_request_id) {
-            await travelSupabase.from('ride_requests').update({status:'in_progress'}).eq('id', activeTripData.ride_request_id);
+        const token = localStorage.getItem('tarhal_session_token') || localStorage.getItem('session_token') || '';
+        const response = await fetch('/api/travel-platform', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': token ? `Bearer ${token}` : ''
+            },
+            body: JSON.stringify({ action: 'driver_arrived', tripId })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            throw new Error(result.error || 'تعذر تسجيل الوصول');
         }
 
         showNotification('تم تسجيل وصولك للراكب', 'success');
