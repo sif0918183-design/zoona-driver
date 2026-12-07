@@ -4063,6 +4063,21 @@ function selectDriverStrategy(drivers, strategy = 'smart') {
  * @param {Object} userPosition - موقع العميل
  * @param {string} vehicleType - نوع المركبة
  */
+async function updatePassengerRideSearch(rideId, operation, extra = {}) {
+    const sessionToken = localStorage.getItem('session_token') || localStorage.getItem('tarhal_session_token') || '';
+    const response = await fetch('/api/rides', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': sessionToken ? `Bearer ${sessionToken}` : ''
+        },
+        body: JSON.stringify({ action: 'passenger_search_update', rideId, operation, ...extra })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'تعذر تحديث حالة البحث');
+    return result.ride;
+}
+
 async function handleNoDriversFound(rideId, userPosition, vehicleType) {
     console.log('⚠️ No drivers found within 10km');
 
@@ -4089,15 +4104,8 @@ async function handleNoDriversFound(rideId, userPosition, vehicleType) {
     // إخفاء شاشة التحميل الحالية
     document.getElementById('ride-loading-overlay').classList.add('hidden');
 
-    // تحديث حالة الرحلة في قاعدة البيانات
-    await tarhalDB
-        .from('rides')
-        .update({
-            status: 'no_drivers_found',
-            search_ended_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
-        })
-        .eq('id', rideId);
+    // تحديث حالة البحث من خلال الخادم بعد التحقق من ملكية الرحلة
+    await updatePassengerRideSearch(rideId, 'no_drivers_found');
 
     // إنشاء نافذة خيارات للمستخدم
     const overlay = document.createElement('div');
@@ -4462,18 +4470,9 @@ async function runSequentialSearch(rideId, requestId, basePrice, totalPrice, dis
 
             // Update ride record in database
             try {
-                await tarhalDB
-                    .from('rides')
-                    .update({ 
-                        driver_id: selectedDriver.driver_id,
-                        driver_name: selectedDriver.name,
-                        driver_phone: selectedDriver.phone,
-                        status: 'awaiting_driver_acceptance',
-                        notification_sent: true,
-                        driver_rejected: false, // Reset rejection state for new candidate
-                        updated_at: new Date().toISOString()
-                    })
-                    .eq('id', rideId);
+                await updatePassengerRideSearch(rideId, 'assign_candidate', {
+                    driverId: selectedDriver.driver_id
+                });
             } catch (err) {
                 console.error('Error updating ride to awaiting_driver_acceptance:', err);
                 radiusDone = true;
@@ -4573,17 +4572,9 @@ async function runSequentialSearch(rideId, requestId, basePrice, totalPrice, dis
             
             // Reset ride status back to 'searching' and remove driver info so another driver can be found
             try {
-                await tarhalDB
-                    .from('rides')
-                    .update({
-                        driver_id: null,
-                        driver_name: null,
-                        driver_phone: null,
-                        status: 'searching',
-                        driver_rejected: false,
-                        updated_at: new Date().toISOString()
-                    })
-                    .eq('id', rideId);
+                await updatePassengerRideSearch(rideId, 'reset_candidate', {
+                    driverId: selectedDriver.driver_id
+                });
             } catch (e) {
                 console.error('Error resetting ride status to searching:', e);
             }
@@ -4706,20 +4697,11 @@ async function handleDriverRejection(rideId) {
             if (pushResult.success) {
                 showNotification(`✅ تم إرسال الطلب لسائق بديل: ${selectedDriver.name}`, 'success');
 
-                // تحديث بيانات السائق في الرحلة
-                await tarhalDB
-                    .from('rides')
-                    .update({
-                        driver_id: selectedDriver.driver_id,
-                        driver_name: selectedDriver.name,
-                        driver_phone: selectedDriver.phone,
-                        status: 'awaiting_driver_acceptance',
-                        notification_sent: true,
-                        notification_id: pushResult.notificationId || null,
-                        previous_driver_id: ride.driver_id, // حفظ السائق السابق
-                        updated_at: new Date().toISOString()
-                    })
-                    .eq('id', rideId);
+                // تحديث بيانات السائق عبر الخادم بعد التحقق من ملكية الرحلة وصلاحية السائق
+                await updatePassengerRideSearch(rideId, 'assign_candidate', {
+                    driverId: selectedDriver.driver_id,
+                    notificationId: pushResult.notificationId || null
+                });
 
                 // إظهار واجهة الانتظار للراكب
                 document.getElementById('ride-loading-overlay').classList.remove('hidden');
