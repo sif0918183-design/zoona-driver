@@ -1222,15 +1222,20 @@ export default async function handler(req, res) {
                 .eq('id', tripId)
                 .maybeSingle();
 
-            if (existingTrip && existingTrip.driver_id && existingTrip.driver_id !== session.id) {
-                return res.status(403).json({ success: false, error: 'غير مصرح: هذه الرحلة غير منسوبة إليك' });
+            // لا نعالج الإلغاء إلا لرحلة سفر فعلية مرتبطة بالسائق في قاعدة البيانات.
+            // يمنع ذلك تمرير معرف طلب راكب مباشرةً كـ tripId لإلغاء طلبه.
+            if (!existingTrip || String(existingTrip.driver_id || '') !== String(session.id)) {
+                return res.status(403).json({ success: false, error: 'غير مصرح: هذه الرحلة غير مرتبطة بحسابك' });
             }
 
-            if (existingTrip && existingTrip.status === 'cancelled') {
+            if (existingTrip.status === 'cancelled') {
                 return res.status(200).json({ success: true, message: 'الرحلة ملغاة بالفعل' });
             }
+            if (!['driver_selected', 'in_progress'].includes(existingTrip.status)) {
+                return res.status(409).json({ success: false, error: 'لا يمكن إلغاء الرحلة في حالتها الحالية' });
+            }
 
-            const targetRideReqId = existingTrip?.ride_request_id || tripId;
+            const targetRideReqId = existingTrip.ride_request_id;
             let penaltyCharged = 0;
 
             const { data: rpcRes, error: rpcErr } = await supabase.rpc('process_travel_financial_transaction', {
@@ -1341,11 +1346,21 @@ export default async function handler(req, res) {
                 return res.status(400).json({ success: false, error: 'الرحلة غير موجودة' });
             }
 
-            const activeDriverId = driverId || trip?.driver_id || rideReq?.driver_id;
-
-            if (activeDriverId && activeDriverId !== session.id) {
-                return res.status(403).json({ success: false, error: 'غير مصرح: لا يمكنك إكمال رحلة غير منسوبة إليك' });
+            // مصدر هوية السائق هو سجل الرحلة/الطلب فقط؛ لا نثق بالمعرف القادم من العميل.
+            const persistedDriverId = trip?.driver_id || rideReq?.driver_id;
+            if (!persistedDriverId || String(persistedDriverId) !== String(session.id)) {
+                return res.status(403).json({ success: false, error: 'غير مصرح: لا يمكنك إكمال رحلة غير مرتبطة بحسابك' });
             }
+            if (driverId && String(driverId) !== String(session.id)) {
+                return res.status(403).json({ success: false, error: 'معرف السائق المرسل لا يطابق الجلسة الحالية' });
+            }
+            if (trip && rideReq && String(trip.ride_request_id) !== String(rideReq.id)) {
+                return res.status(409).json({ success: false, error: 'بيانات الرحلة وطلب السفر غير متطابقة' });
+            }
+            if (trip && !['in_progress'].includes(trip.status)) {
+                return res.status(409).json({ success: false, error: 'لا يمكن إكمال الرحلة قبل تسجيل بدء الرحلة' });
+            }
+            const activeDriverId = persistedDriverId;
 
             // Comprehensively update travel_trips
             if (trip?.id) {
