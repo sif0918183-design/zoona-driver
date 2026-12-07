@@ -2863,23 +2863,12 @@
 
         async function loadCommissionReports() {
             try {
-                const { data: rides, error } = await adminSupabase
-                    .from('rides')
-                    .select(`
-                        id,
-                        driver_id,
-                        driver_name,
-                        final_price,
-                        commission_amount,
-                        created_at
-                    `)
-                    .not('commission_amount', 'is', null)
-                    .order('created_at', { ascending: false })
-                    .limit(100);
+                const result = await adminApiCall('list_rides', { limit: 1000 });
+                const rides = (result.rides || [])
+                    .filter(ride => ride.commission_amount !== null && ride.commission_amount !== undefined)
+                    .slice(0, 100);
 
-                if (!error && rides) {
-                    displayCommissionReports(rides);
-                }
+                displayCommissionReports(rides);
             } catch (error) {
                 console.error('Error loading commission reports:', error);
             }
@@ -3225,7 +3214,7 @@
                     citiesRes,
                     requestsRes
                 ] = await Promise.all([
-                    adminSupabase.from('rides').select('*').order('created_at', { ascending: false }),
+                    adminApiCall('list_rides', { limit: 1000 }),
                     adminSupabase.from('vehicle_categories').select('*').order('sort_order', { ascending: true }),
                     adminSupabase.from('cities').select('name_ar'),
                     adminApiCall('list_travel_requests', { limit: 1000 })
@@ -3234,7 +3223,7 @@
                 // Handle results
                 if (driversRes.success) allDrivers = driversRes.drivers || [];
                 if (customersRes.success) allPassengers = customersRes.customers || [];
-                if (!ridesRes.error) allRides = ridesRes.data || [];
+                if (ridesRes.success) allRides = ridesRes.rides || [];
                 if (!categoriesRes.error) vehicleCategories = categoriesRes.data || [];
                 if (!citiesRes.error) cities = citiesRes.data.map(c => c.name_ar) || [];
                 
