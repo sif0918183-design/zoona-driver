@@ -3838,11 +3838,19 @@ async function drawDriversOnMap() {
 
     if (!googleMap) return;
     try {
-        const { data: locations, error } = await tarhalDB
-            .from('driver_locations')
-            .select('lat, lng, car_type')
-            .eq('is_online', true)
-            .eq('is_available', true);
+        const mapCenter = userPosition || (googleMap.getCenter() ? {
+            lat: googleMap.getCenter().lat(),
+            lng: googleMap.getCenter().lng()
+        } : null);
+        if (!mapCenter) return;
+
+        const { data: locations, error } = await tarhalDB.rpc('get_nearby_drivers_public', {
+            p_lat: mapCenter.lat,
+            p_lng: mapCenter.lng,
+            p_radius_km: 100,
+            p_vehicle_type: null,
+            p_limit: 100
+        });
 
         if (!error && locations && locations.length > 0) {
             locations.forEach(loc => {
@@ -3983,44 +3991,35 @@ async function findNearbyDrivers(userPosition, vehicleType, radiusKm) {
  * البحث اليدوي عن السائقين (Fallback) في حالة فشل الـ RPC
  */
 async function manualFindNearbyDrivers(userPosition, vehicleType, radiusKm) {
-    const bounds = calculateSearchBounds(userPosition, radiusKm);
-
-    const { data: locations, error } = await tarhalDB
-        .from('driver_locations')
-        .select('*, drivers(*)')
-        .eq('is_online', true)
-        .eq('is_available', true)
-        .eq('car_type', vehicleType.toLowerCase())
-        .gte('lat', bounds.minLat)
-        .lte('lat', bounds.maxLat)
-        .gte('lng', bounds.minLng)
-        .lte('lng', bounds.maxLng);
+    const { data: locations, error } = await tarhalDB.rpc('get_nearby_drivers_public', {
+        p_lat: parseFloat(userPosition.lat),
+        p_lng: parseFloat(userPosition.lng),
+        p_radius_km: Math.min(Math.max(Number(radiusKm) || 1, 1), 100),
+        p_vehicle_type: vehicleType.toLowerCase(),
+        p_limit: 100
+    });
 
     if (error) {
-        console.error('❌ Manual search error:', error);
+        console.error('❌ Secure nearby-driver fallback error:', error);
         return [];
     }
-
     if (!locations || locations.length === 0) return [];
 
-    return locations.map(loc => {
-        const driver = loc.drivers || {};
-        const distance = calculateDistance(
-            userPosition.lat,
-            userPosition.lng,
-            loc.lat,
-            loc.lng
-        );
-
-        return {
-            ...driver,
-            driver_id: loc.driver_id,
-            current_lat: loc.lat,
-            current_lng: loc.lng,
-            distance: distance,
-            vehicle_type: loc.car_type
-        };
-    }).filter(d => d.distance <= radiusKm).sort((a, b) => a.distance - b.distance);
+    return locations.map(loc => ({
+        id: loc.driver_id,
+        driver_id: loc.driver_id,
+        full_name: loc.full_name,
+        car_type: loc.car_type,
+        car_model: loc.car_model,
+        car_color: loc.car_color,
+        vehicle_type: loc.vehicle_type || loc.car_type,
+        rating: loc.rating,
+        total_rides: loc.total_rides,
+        profile_image_url: loc.profile_image_url,
+        current_lat: loc.lat,
+        current_lng: loc.lng,
+        distance: Number(loc.distance_km) || 0
+    })).sort((a, b) => a.distance - b.distance);
 }
 
 /**
