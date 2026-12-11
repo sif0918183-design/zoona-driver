@@ -1,0 +1,77 @@
+name: Inspect encrypted Tracka R2 backup archive
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    name: Verify archive readability and inventory (no restore)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install inspection tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y gnupg awscli jq
+
+      - name: Download and verify the existing R2 backup
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/tracka-backup-inspection"
+          mkdir -p "$WORK"
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          PREFIX="tracka/postgres/20261211T071535Z-48728498766-3"
+          aws --endpoint-url "$ENDPOINT" s3 cp "s3://tracka-prod-backups/$PREFIX/manifest.json" "$WORK/manifest.json" --only-show-errors
+          aws --endpoint-url "$ENDPOINT" s3 cp "s3://tracka-prod-backups/$PREFIX/tracka-production.dump.gpg" "$WORK/tracka-production.dump.gpg" --only-show-errors
+          EXPECTED_SHA="$(jq -r '.encrypted_archive_sha256' "$WORK/manifest.json")"
+          ACTUAL_SHA="$(sha256sum "$WORK/tracka-production.dump.gpg" | cut -d' ' -f1)"
+          test -n "$EXPECTED_SHA" && test "$EXPECTED_SHA" = "$ACTUAL_SHA"
+          echo "R2 object download and manifest SHA-256 verification: PASS"
+          echo "Encrypted archive bytes: $(stat -c '%s' "$WORK/tracka-production.dump.gpg")"
+          echo "Manifest status: $(jq -r '.status' "$WORK/manifest.json")"
+          echo "Database dump bytes (manifest): $(jq -r '.database_dump_bytes' "$WORK/manifest.json")"
+          echo "PostgreSQL dump tool: $(jq -r '.pg_dump_version' "$WORK/manifest.json")"
+
+      - name: Decrypt archive and inspect PostgreSQL TOC without restoring
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/tracka-backup-inspection"
+          umask 077
+          printf '%s' "$BACKUP_ENCRYPTION_KEY" > "$WORK/passphrase"
+          gpg --batch --yes --pinentry-mode loopback --passphrase-file "$WORK/passphrase" \
+            --decrypt --output "$WORK/tracka-production.dump" "$WORK/tracka-production.dump.gpg"
+          test -s "$WORK/tracka-production.dump"
+          docker run --rm -v "$WORK:/work:ro" postgres:17 \
+            pg_restore --list /work/tracka-production.dump > "$WORK/toc.txt"
+          echo "OpenPGP decryption and PostgreSQL archive TOC readability: PASS"
+          echo "TOC entries: $(grep -cE '^[0-9]+; ' "$WORK/toc.txt" || true)"
+          echo "Schemas present:"
+          for schema in public auth storage; do
+            if grep -Eq " SCHEMA - $schema([[:space:]]|$)" "$WORK/toc.txt"; then
+              echo "$schema: present"
+            else
+              echo "$schema: not found in archive TOC"
+            fi
+          done
+          echo "Table-data entries: $(grep -cE ' TABLE DATA ' "$WORK/toc.txt" || true)"
+          echo "Table definitions: $(grep -cE ' TABLE ' "$WORK/toc.txt" || true)"
+          echo "Function entries: $(grep -cE ' FUNCTION ' "$WORK/toc.txt" || true)"
+          echo "Index entries: $(grep -cE ' INDEX ' "$WORK/toc.txt" || true)"
+          echo "No database connection or restore was performed."
+
+      - name: Remove downloaded and decrypted inspection files
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/tracka-backup-inspection"
