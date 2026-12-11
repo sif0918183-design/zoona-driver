@@ -1,0 +1,143 @@
+name: Tracka production database backup to R2
+
+on:
+  push:
+    branches:
+      - backup/r2-production-backup-setup
+    paths:
+      - .github/workflows/tracka-production-r2-backup.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tracka-production-r2-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Encrypted PostgreSQL backup and R2 verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Install backup tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y gnupg awscli jq
+
+      - name: Validate required secrets without printing them
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          for name in SUPABASE_DB_URL R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY BACKUP_ENCRYPTION_KEY; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Required secret is missing: $name"
+              exit 1
+            fi
+          done
+          if [ "${#BACKUP_ENCRYPTION_KEY}" -lt 32 ]; then
+            echo "::error::BACKUP_ENCRYPTION_KEY must contain at least 32 characters."
+            exit 1
+          fi
+          if [[ "$SUPABASE_DB_URL" != postgres://* && "$SUPABASE_DB_URL" != postgresql://* ]]; then
+            echo "::error::SUPABASE_DB_URL is not a PostgreSQL connection URI."
+            exit 1
+          fi
+          echo "Required secret presence and basic format checks passed."
+
+      - name: Create full PostgreSQL custom-format dump
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tracka-backup"
+          STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "$STARTED_AT" > "$RUNNER_TEMP/tracka-backup/started_at"
+          docker run --rm \
+            -v "$RUNNER_TEMP/tracka-backup:/backup" \
+            -e SUPABASE_DB_URL \
+            postgres:17 \
+            sh -ceu 'pg_dump --format=custom --no-owner --no-acl --verbose --file=/backup/tracka-production.dump "$SUPABASE_DB_URL"'
+          test -s "$RUNNER_TEMP/tracka-backup/tracka-production.dump"
+          sha256sum "$RUNNER_TEMP/tracka-backup/tracka-production.dump" > "$RUNNER_TEMP/tracka-backup/database.sha256"
+          echo "PostgreSQL archive created; no database writes were performed."
+
+      - name: Encrypt archive with authenticated OpenPGP encryption
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$BACKUP_ENCRYPTION_KEY" > "$RUNNER_TEMP/tracka-backup/encryption-passphrase"
+          gpg --batch --yes --pinentry-mode loopback \
+            --passphrase-file "$RUNNER_TEMP/tracka-backup/encryption-passphrase" \
+            --symmetric --cipher-algo AES256 \
+            --output "$RUNNER_TEMP/tracka-backup/tracka-production.dump.gpg" \
+            "$RUNNER_TEMP/tracka-backup/tracka-production.dump"
+          gpg --batch --yes --pinentry-mode loopback \
+            --passphrase-file "$RUNNER_TEMP/tracka-backup/encryption-passphrase" \
+            --decrypt --output "$RUNNER_TEMP/tracka-backup/verified-roundtrip.dump" \
+            "$RUNNER_TEMP/tracka-backup/tracka-production.dump.gpg"
+          cmp "$RUNNER_TEMP/tracka-backup/tracka-production.dump" "$RUNNER_TEMP/tracka-backup/verified-roundtrip.dump"
+          rm -f "$RUNNER_TEMP/tracka-backup/verified-roundtrip.dump" "$RUNNER_TEMP/tracka-backup/encryption-passphrase"
+          sha256sum "$RUNNER_TEMP/tracka-backup/tracka-production.dump.gpg" > "$RUNNER_TEMP/tracka-backup/encrypted.sha256"
+          echo "Encrypted archive passed local decrypt-and-compare verification."
+
+      - name: Upload encrypted archive and manifest to private R2 bucket
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          set -euo pipefail
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          BUCKET="tracka-prod-backups"
+          STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+          PREFIX="tracka/postgres/${STAMP}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          ARCHIVE="$RUNNER_TEMP/tracka-backup/tracka-production.dump.gpg"
+          ARCHIVE_SHA="$(cut -d' ' -f1 "$RUNNER_TEMP/tracka-backup/encrypted.sha256")"
+          ARCHIVE_SIZE="$(stat -c '%s' "$ARCHIVE")"
+          DUMP_SHA="$(cut -d' ' -f1 "$RUNNER_TEMP/tracka-backup/database.sha256")"
+          DUMP_SIZE="$(stat -c '%s' "$RUNNER_TEMP/tracka-backup/tracka-production.dump")"
+          STARTED_AT="$(cat "$RUNNER_TEMP/tracka-backup/started_at")"
+          FINISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          PG_VERSION="$(docker run --rm postgres:17 pg_dump --version)"
+          jq -n \
+            --arg source_project_id "itgvlsrbuyddkagekaru" \
+            --arg started_at "$STARTED_AT" \
+            --arg finished_at "$FINISHED_AT" \
+            --arg archive_file "tracka-production.dump.gpg" \
+            --arg archive_sha256 "$ARCHIVE_SHA" \
+            --arg database_archive_sha256 "$DUMP_SHA" \
+            --arg pg_dump_version "$PG_VERSION" \
+            --arg encryption "OpenPGP symmetric AES-256 (integrity protected)" \
+            --argjson encrypted_bytes "$ARCHIVE_SIZE" \
+            --argjson database_dump_bytes "$DUMP_SIZE" \
+            '{status:"completed",source_project_id:$source_project_id,started_at_utc:$started_at,finished_at_utc:$finished_at,archive_file:$archive_file,encrypted_archive_bytes:$encrypted_bytes,encrypted_archive_sha256:$archive_sha256,database_dump_bytes:$database_dump_bytes,database_dump_sha256:$database_archive_sha256,pg_dump_version:$pg_dump_version,encryption:$encryption,scope:"PostgreSQL database schemas and data accessible to the configured database role; excludes Storage object file bytes and platform settings"}' \
+            > "$RUNNER_TEMP/tracka-backup/manifest.json"
+          aws --endpoint-url "$ENDPOINT" s3 cp "$ARCHIVE" "s3://$BUCKET/$PREFIX/tracka-production.dump.gpg" --only-show-errors
+          aws --endpoint-url "$ENDPOINT" s3 cp "$RUNNER_TEMP/tracka-backup/manifest.json" "s3://$BUCKET/$PREFIX/manifest.json" --only-show-errors
+          mkdir -p "$RUNNER_TEMP/tracka-backup/readback"
+          aws --endpoint-url "$ENDPOINT" s3 cp "s3://$BUCKET/$PREFIX/tracka-production.dump.gpg" "$RUNNER_TEMP/tracka-backup/readback/tracka-production.dump.gpg" --only-show-errors
+          aws --endpoint-url "$ENDPOINT" s3 cp "s3://$BUCKET/$PREFIX/manifest.json" "$RUNNER_TEMP/tracka-backup/readback/manifest.json" --only-show-errors
+          READBACK_SHA="$(sha256sum "$RUNNER_TEMP/tracka-backup/readback/tracka-production.dump.gpg" | cut -d' ' -f1)"
+          test "$READBACK_SHA" = "$ARCHIVE_SHA"
+          cmp "$RUNNER_TEMP/tracka-backup/manifest.json" "$RUNNER_TEMP/tracka-backup/readback/manifest.json"
+          echo "R2 read-back verification passed."
+          echo "Backup prefix: $PREFIX"
+          echo "Encrypted archive SHA-256: $ARCHIVE_SHA"
+          echo "Encrypted archive bytes: $ARCHIVE_SIZE"
+
+      - name: Remove local plaintext and encrypted working files
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/tracka-backup"
