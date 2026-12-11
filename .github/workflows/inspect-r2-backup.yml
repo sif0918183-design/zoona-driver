@@ -61,14 +61,8 @@ jobs:
             pg_restore --list /work/tracka-production.dump > "$WORK/toc.txt"
           echo "OpenPGP decryption and PostgreSQL archive TOC readability: PASS"
           echo "TOC entries: $(grep -cE '^[0-9]+; ' "$WORK/toc.txt" || true)"
-          echo "Schemas present:"
-          for schema in public auth storage; do
-            if grep -Eq " SCHEMA - $schema([[:space:]]|$)" "$WORK/toc.txt"; then
-              echo "$schema: present"
-            else
-              echo "$schema: not found in archive TOC"
-            fi
-          done
+          echo "Schema TOC records (names only):"
+          grep -E ' SCHEMA ' "$WORK/toc.txt" | sed -E 's/^.* SCHEMA /SCHEMA /' || true
           echo "Table-data entries: $(grep -cE ' TABLE DATA ' "$WORK/toc.txt" || true)"
           echo "Table definitions: $(grep -cE ' TABLE ' "$WORK/toc.txt" || true)"
           echo "Function entries: $(grep -cE ' FUNCTION ' "$WORK/toc.txt" || true)"
