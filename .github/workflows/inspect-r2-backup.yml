@@ -1,6 +1,11 @@
 name: Inspect encrypted Tracka R2 backup archive
 
 on:
+  push:
+    branches:
+      - backup/r2-production-backup-setup
+    paths:
+      - .github/workflows/inspect-r2-backup.yml
   workflow_dispatch:
 
 permissions:
