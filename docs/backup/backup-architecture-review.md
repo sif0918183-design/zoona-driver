@@ -114,3 +114,23 @@ The current workflow is only stage 1's secret-presence check. It does not yet te
 - Supabase Backup and Restore using the CLI: https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore
 - Supabase Storage listing/performance: https://supabase.com/docs/guides/storage/production/scaling
 
+## 10. Non-production test-project readiness check (2026-12-11)
+
+A read-only metadata query was run against the separate Supabase test project. It reported:
+- PostgreSQL 17.12.
+- 47 public base tables.
+- 6 installed extensions.
+- 0 Auth users.
+- 0 Storage buckets and 0 Storage objects.
+
+This confirms that the test project currently provides a database schema surface for controlled checks, but it does **not** provide representative Auth or Storage fixtures for a meaningful recovery drill. In particular:
+- Do not copy production users, password hashes, sessions, or private files into the test project as an assumed setup step.
+- Prepare explicitly synthetic test Auth accounts and non-sensitive test Storage objects, or use a dedicated isolated fixture project, before validating those restore paths.
+- A zero-object Storage result is not evidence that the backup implementation can correctly enumerate, download, encrypt, upload, and restore real objects.
+- A zero-user Auth result is not evidence that password credentials, identity links, or Auth configuration can be recovered.
+
+The metadata check did not modify the test project. It did not test a database dump, Auth export, Storage transfer, encryption, R2 access, or restore. No production connection was used.
+
+## 11. Next safe implementation boundary
+
+The next executable workflow should be explicitly test-only and must use a dedicated test database connection secret (for example, `SUPABASE_TEST_DB_URL`). It must not fall back to `SUPABASE_DB_URL`, the production secret. Any test Storage credential must also be separately named and scoped to the test project. Until those test-only credentials and representative fixtures exist, continue with documentation and static review rather than attempting a production export.
