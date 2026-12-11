@@ -134,3 +134,16 @@ The metadata check did not modify the test project. It did not test a database d
 ## 11. Next safe implementation boundary
 
 The next executable workflow should be explicitly test-only and must use a dedicated test database connection secret (for example, `SUPABASE_TEST_DB_URL`). It must not fall back to `SUPABASE_DB_URL`, the production secret. Any test Storage credential must also be separately named and scoped to the test project. Until those test-only credentials and representative fixtures exist, continue with documentation and static review rather than attempting a production export.
+
+## 12. First production-backup workflow attempt — stopped safely
+
+A workflow run was triggered on 2026-12-11. Package installation succeeded, and the secret-presence checks found the configured values. The run then stopped at the encryption-key strength check because `BACKUP_ENCRYPTION_KEY` contains fewer than 32 characters.
+
+Consequently:
+- No connection to the production database was opened.
+- No PostgreSQL dump was created or exported.
+- No encryption was performed.
+- No object was uploaded to or deleted from R2.
+- The runner cleanup step completed.
+
+Required action before retry: replace the GitHub Actions secret `BACKUP_ENCRYPTION_KEY` with a high-entropy value of at least 32 characters (preferably 32 random bytes or more, represented securely). Do not send the value in chat or commit it. Keep a recoverable offline copy: losing this key makes the encrypted backup unreadable. After the secret is updated, the workflow must be triggered again.
