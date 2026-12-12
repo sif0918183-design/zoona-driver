@@ -2269,15 +2269,23 @@ window.trackaRideApi = async function(action, payload = {}) {
    ============================================ */
 
 // Supabase Configuration (from shared config)
-const sessionToken = localStorage.getItem('session_token') || localStorage.getItem('tarhal_admin_token');
+const getTrackaSessionToken = () =>
+    localStorage.getItem('session_token') ||
+    localStorage.getItem('tarhal_session_token') ||
+    localStorage.getItem('tarhal_admin_token') || '';
+
+const trackaSessionFetch = (input, init = {}) => {
+    const headers = new Headers(init.headers || {});
+    const token = getTrackaSessionToken();
+    if (token) headers.set('x-session-token', token);
+    else headers.delete('x-session-token');
+    return fetch(input, { ...init, headers });
+};
+
 const sbUrl = window.SB_URL || 'https://zsmlyiygjagmhnglrhoa.supabase.co';
 const sbKey = window.SB_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpzbWx5aXlnamFnbWhuZ2xyaG9hIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDEzMjQ5NTUsImV4cCI6MjA1NjkwMDk1NX0.3iSvh3nL75f284sS6GkInlIny3e_1x8eH0p7J1vR9xQ';
 const tarhalDB = supabase.createClient(sbUrl, sbKey, {
-    global: {
-        headers: {
-            'x-session-token': sessionToken || ''
-        }
-    }
+    global: { fetch: trackaSessionFetch }
 });
 
 // Application State
@@ -2445,6 +2453,8 @@ window.addEventListener('rideRequest', (event) => {
 let selectedVehicleType = null;
 let googleMap = null;
 let mapDriversMarkers = [];
+let driverMapRefreshInterval = null;
+let driverMapRefreshInFlight = false;
 let markersMap = {
     startMarker: null,
     endMarker: null
@@ -3835,15 +3845,22 @@ function clearAllMarkers() {
 }
 
 async function drawDriversOnMap() {
-    // Clear old driver markers
-    if (mapDriversMarkers && mapDriversMarkers.length > 0) {
-        mapDriversMarkers.forEach(m => m.setMap(null));
-    }
-    mapDriversMarkers = [];
-
     if (!googleMap || !userPosition) return;
+
+    if (!driverMapRefreshInterval) {
+        driverMapRefreshInterval = setInterval(() => {
+            if (document.visibilityState === 'visible' && googleMap && userPosition) {
+                drawDriversOnMap();
+            }
+        }, 60000);
+    }
+
+    if (driverMapRefreshInFlight) return;
+    driverMapRefreshInFlight = true;
+
     try {
-        // Show saved driver positions from the last 72 hours; green means a fresh work-mode heartbeat.
+        // Keep the approved 72-hour visibility window. Refresh markers periodically
+        // so active drivers remain green while their heartbeat is being updated.
         const { data: locations, error } = await tarhalDB.rpc('get_nearby_driver_map_locations_v2', {
             p_lat: Number(userPosition.lat),
             p_lng: Number(userPosition.lng),
@@ -3853,26 +3870,33 @@ async function drawDriversOnMap() {
 
         if (error) throw error;
 
-        if (locations && locations.length > 0) {
-            locations.forEach(loc => {
-                if (loc.lat != null && loc.lng != null) {
-                    const markerColor = loc.is_working === true ? '#16a34a' : '#111827';
-                    const carSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><path fill="${markerColor}" d="M12 29l4-12c1.2-3.5 4.2-5.8 8-5.8h16c3.8 0 6.8 2.3 8 5.8l4 12 4 3.2c1.3 1 2 2.5 2 4.1V48c0 2.2-1.8 4-4 4h-3v3a3 3 0 0 1-6 0v-3H19v3a3 3 0 0 1-6 0v-3h-3c-2.2 0-4-1.8-4-4V36.3c0-1.6.7-3.1 2-4.1L12 29zm6.2-10.1L15.5 28h33l-2.7-9.1a5 5 0 0 0-4.8-3.5H23a5 5 0 0 0-4.8 3.5zM13 35a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm38 0a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg>`;
-                    const marker = new google.maps.Marker({
-                        position: { lat: Number(loc.lat), lng: Number(loc.lng) },
-                        map: googleMap,
-                        icon: {
-                            url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(carSvg),
-                            scaledSize: new google.maps.Size(38, 38),
-                            anchor: new google.maps.Point(19, 19)
-                        }
-                    });
-                    mapDriversMarkers.push(marker);
+        // Replace markers only after a successful response; transient API/RLS
+        // failures must not make every vehicle disappear from the map.
+        if (mapDriversMarkers.length > 0) {
+            mapDriversMarkers.forEach(marker => marker.setMap(null));
+        }
+        mapDriversMarkers = [];
+
+        (locations || []).forEach(loc => {
+            if (loc.lat == null || loc.lng == null) return;
+
+            const markerColor = loc.is_working === true ? '#16a34a' : '#111827';
+            const carSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><path fill="${markerColor}" d="M12 29l4-12c1.2-3.5 4.2-5.8 8-5.8h16c3.8 0 6.8 2.3 8 5.8l4 12 4 3.2c1.3 1 2 2.5 2 4.1V48c0 2.2-1.8 4-4 4h-3v3a3 3 0 0 1-6 0v-3H19v3a3 3 0 0 1-6 0v-3h-3c-2.2 0-4-1.8-4-4V36.3c0-1.6.7-3.1 2-4.1L12 29zm6.2-10.1L15.5 28h33l-2.7-9.1a5 5 0 0 0-4.8-3.5H23a5 5 0 0 0-4.8 3.5zM13 35a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm38 0a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg>`;
+            const marker = new google.maps.Marker({
+                position: { lat: Number(loc.lat), lng: Number(loc.lng) },
+                map: googleMap,
+                icon: {
+                    url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(carSvg),
+                    scaledSize: new google.maps.Size(38, 38),
+                    anchor: new google.maps.Point(19, 19)
                 }
             });
-        }
+            mapDriversMarkers.push(marker);
+        });
     } catch (err) {
         console.error('Error drawing nearby drivers on map:', err);
+    } finally {
+        driverMapRefreshInFlight = false;
     }
 }
 
