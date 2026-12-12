@@ -2486,7 +2486,7 @@ document.getElementById('ride-request-form')?.addEventListener('submit', async f
         }
 
         const data = resData.ride;
-        if (data?.id) await syncPassengerIdFromWhatsApp(data.id, currentUser.phone);
+        // customer_id is bound by the authenticated/custom-session RLS policy.
 
         sendTravelPush({
             type: 'NEW_TRAVEL_REQUEST',
@@ -3130,7 +3130,7 @@ async function loadAvailableRides() {
         }
 
         const {data:requests, error} = await travelSupabase
-            .from('ride_requests').select('*').eq('status','pending').order('created_at',{ascending:false});
+            .from('ride_requests_available').select('*').eq('status','pending').order('created_at',{ascending:false});
 
         if (error) throw error;
 
