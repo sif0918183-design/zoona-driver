@@ -3363,7 +3363,8 @@ window.trackaRideApi = async function(action, payload = {}) {
             window.addEventListener('focus', () => {
                 if (this.isActive && !this.forceStop) {
                     console.log(' Page focused, refreshing connection...');
-                    this.ensureDriverLocationRecord()
+                    loadWorkModeDurationHours()
+                        .then(() => this.ensureDriverLocationRecord())
                         .catch(err => console.warn('⚠️ Focus recovery failed:', err.message));
                 }
             });
@@ -3372,7 +3373,8 @@ window.trackaRideApi = async function(action, payload = {}) {
                 if (this.isActive && !this.forceStop) {
                     console.log(' Internet connection restored');
                     setTimeout(() => {
-                        this.ensureDriverLocationRecord()
+                        loadWorkModeDurationHours()
+                            .then(() => this.ensureDriverLocationRecord())
                             .catch(err => console.warn('⚠️ Online recovery failed:', err.message));
                     }, 2000);
                 }
