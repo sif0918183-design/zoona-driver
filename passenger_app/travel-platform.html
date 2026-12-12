@@ -3664,7 +3664,7 @@ async function checkDriverBalance() {
 // ============================================
 // CHAT FUNCTIONS
 // ============================================
-async async function openChatSimple(chatId, userName, rideId, showFullName = false) {
+async function openChatSimple(chatId, userName, rideId, showFullName = false) {
     window.chatClosedByUser = false;
     const defaultLabel = userType === 'passenger' ? 'سائق تراكا' : 'راكب تراكا';
     // Driver real name is never revealed to passenger in chat window
