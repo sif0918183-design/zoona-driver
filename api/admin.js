@@ -223,6 +223,25 @@ export default async function handler(req, res) {
             return res.status(401).json({ success: false, error: 'غير مصرح للقيام بهذه العملية' });
         }
 
+        // --- INTERNAL RIDES: ADMIN-ONLY READS ---
+        if (action === 'list_internal_rides') {
+            const { data, error } = await supabase.from('rides')
+                .select('*')
+                .order('created_at', { ascending: false });
+            if (error) throw error;
+            return res.status(200).json({ success: true, rides: data || [] });
+        }
+
+        if (action === 'list_commission_reports') {
+            const { data, error } = await supabase.from('rides')
+                .select('id, driver_id, driver_name, final_price, commission_amount, created_at')
+                .not('commission_amount', 'is', null)
+                .order('created_at', { ascending: false })
+                .limit(100);
+            if (error) throw error;
+            return res.status(200).json({ success: true, rides: data || [] });
+        }
+
         // --- GET DASHBOARD STATS ---
         if (action === 'get_stats') {
             const { count: customerCount } = await supabase
