@@ -1296,26 +1296,34 @@ window.trackaRideApi = async function(action, payload = {}) {
     // ============================================
 
     // Supabase Configuration
-    const sessionToken = localStorage.getItem('session_token') || localStorage.getItem('tarhal_admin_token');
-    const sbUrl = window.SB_URL || 'https://zsmlyiygjagmhnglrhoa.supabase.co';
-    const sbKey = window.SB_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpzbWx5aXlnamFnbWhuZ2xyaG9hIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDEzMjQ5NTUsImV4cCI6MjA1NjkwMDk1NX0.3iSvh3nL75f284sS6GkInlIny3e_1x8eH0p7J1vR9xQ';
-    const tarhalDB = supabase.createClient(sbUrl, sbKey, {
-        global: {
-            headers: {
-                'x-session-token': sessionToken || ''
-            }
-        }
-    });
-
-    let supabaseAdmin = null;
-    let supabaseAdminSessionToken = null;
-
     function getTrackaDriverSessionToken() {
         return localStorage.getItem('session_token')
             || localStorage.getItem('tarhal_session_token')
             || localStorage.getItem('tarhal_admin_token')
             || '';
     }
+
+    const sessionToken = getTrackaDriverSessionToken();
+    const sbUrl = window.SB_URL || 'https://zsmlyiygjagmhnglrhoa.supabase.co';
+    const sbKey = window.SB_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXAiLCJyb2xlIjoiYW5vbiJ9';
+    const tarhalDB = supabase.createClient(sbUrl, sbKey, {
+        global: {
+            headers: { 'x-session-token': sessionToken },
+            fetch: (input, init = {}) => {
+                const headers = new Headers(input instanceof Request ? input.headers : undefined);
+                if (init.headers) {
+                    new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+                }
+                const currentSessionToken = getTrackaDriverSessionToken();
+                if (currentSessionToken) headers.set('x-session-token', currentSessionToken);
+                else headers.delete('x-session-token');
+                return fetch(input, { ...init, headers });
+            }
+        }
+    });
+
+    let supabaseAdmin = null;
+    let supabaseAdminSessionToken = null;
 
     async function initSupabaseAdmin() {
         const sessionTokenForClient = getTrackaDriverSessionToken();
@@ -3111,12 +3119,17 @@ window.trackaRideApi = async function(action, payload = {}) {
                 };
 
                 if (data) {
-                    const { error: updateError } = await tarhalDB
+                    const { data: updatedLocation, error: updateError } = await tarhalDB
                         .from('driver_locations')
                         .update(locationData)
-                        .eq('driver_id', this.driverId);
+                        .eq('driver_id', this.driverId)
+                        .select('driver_id')
+                        .maybeSingle();
 
                     if (updateError) throw updateError;
+                    if (!updatedLocation) {
+                        throw new Error('لم يُحدّث سجل موقع السائق؛ تحقق من صلاحية الجلسة وسياسة RLS.');
+                    }
                 } else {
                     const { error: insertError } = await tarhalDB
                         .from('driver_locations')
@@ -3403,14 +3416,13 @@ window.trackaRideApi = async function(action, payload = {}) {
             } catch (error) {
                 console.error('❌ Activation error:', error);
                 
-                let errorMsg = '❌ تعذر تفعيل وضع العمل. يرجى التأكد من تشغيل الموقع (GPS) والمحاولة مرة أخرى.';
+                let errorMsg = '❌ تعذر تفعيل وضع العمل: ' + (error.message || String(error));
                 if (error.message === 'FCM_SYNC_FAILED') {
-                    errorMsg = '❌ تعذر تفعيل وضع العمل بسبب فشل تحديث توكن الإشعارات (FCM Token). يرجى التأكد من اتصال الهاتف بالإنترنت والمحاولة مرة أخرى.';
+                    errorMsg = '❌ تعذر تفعيل وضع العمل بسبب فشل تحديث توكن الإشعارات (FCM Token). تحقق من اتصال الهاتف والجلسة ثم حاول مرة أخرى.';
                 } else if (error.code === 1) {
                     errorMsg = '❌ يرجى السماح بالوصول للموقع الجغرافي لتتمكن من استقبال الطلبات.';
                 } else if (error.code === 3) {
                     errorMsg = '❌ انتهت مهلة البحث عن الموقع. تأكد من وجودك في مكان مكشوف.';
-                }
 
                 showNotification(errorMsg, 'error');
 
