@@ -521,36 +521,6 @@ window.trackaRideApi = async function(action, payload = {}) {
                 const db = supabaseAdmin || tarhalDB;
                 const { ride } = await window.trackaRideApi('get_ride', { rideId: currentRideId });
 
-                if (error) {
-                    console.error('❌ خطأ في جلب الرحلة:', error);
-                    
-                    const { ride: rideOnly } = await window.trackaRideApi('get_ride', { rideId: currentRideId });
-                    
-                    if (error2) throw error2;
-                    
-                    if (rideOnly) {
-                        console.log('✅ تم جلب الرحلة فقط:', rideOnly);
-                        
-                        if (rideOnly.driver_id) {
-                            const { data: driver, error: error3 } = await db
-                                .from('drivers')
-                                .select('*')
-                                .eq('id', rideOnly.driver_id)
-                                .single();
-                            
-                            if (!error3 && driver) {
-                                console.log('✅ تم جلب السائق:', driver);
-                                updateUI(rideOnly, driver);
-                            } else {
-                                updateUI(rideOnly, null);
-                            }
-                        } else {
-                            updateUI(rideOnly, null);
-                        }
-                    }
-                    
-                    return;
-                }
 
                 if (ride) {
                     console.log('✅ تم جلب الرحلة مع السائق:', ride);
