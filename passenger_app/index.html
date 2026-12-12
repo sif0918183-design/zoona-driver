@@ -1715,6 +1715,19 @@
             background: var(--driver);
         }
     </style>
+<script>
+window.trackaRideApi = async function(action, payload = {}) {
+    const token = localStorage.getItem('session_token') || localStorage.getItem('tarhal_session_token') || '';
+    const response = await fetch('/api/rides', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': token ? `Bearer ${token}` : '' },
+        body: JSON.stringify({ action, ...payload })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'تعذر تنفيذ طلب الرحلة');
+    return result;
+};
+</script>
 </head>
 <body>
 
@@ -2567,12 +2580,7 @@ document.addEventListener('DOMContentLoaded', async function() {
             // =====================================================
             // الخطوة 2: التحقق من Supabase (مزامنة الحالة)
             // =====================================================
-            const { data: activeRide, error } = await tarhalDB
-                .from('rides')
-                .select('id, status, driver_id, pickup_location, dropoff_location, amount')
-                .eq('passenger_id', passengerData.id)
-                .in('status', ['accepted', 'arrived', 'ongoing'])
-                .maybeSingle();
+            const { ride: activeRide } = await window.trackaRideApi('get_active_ride');
             
             if (activeRide) {
                 console.log('🚨 اكتشاف رحلة نشطة! توجيه الراكب لـ ride-accepted.html');
@@ -3307,14 +3315,7 @@ async function checkForActiveRide() {
 
     console.log('🔍 Checking for active rides...');
     try {
-        const { data, error } = await tarhalDB
-            .from('rides')
-            .select('id, status')
-            .eq('passenger_id', currentUser.id)
-            .in('status', ['searching', 'awaiting_driver_acceptance', 'accepted', 'arrived', 'ongoing'])
-            .order('created_at', { ascending: false })
-            .limit(1)
-            .maybeSingle();
+        const { ride: data } = await window.trackaRideApi('get_active_ride');
 
         if (error) throw error;
 
@@ -4072,11 +4073,7 @@ async function handleNoDriversFound(rideId, userPosition, vehicleType) {
     }
 
     try {
-        const { data: rideCheck } = await tarhalDB
-            .from('rides')
-            .select('status')
-            .eq('id', rideId)
-            .maybeSingle();
+        const { ride: rideCheck } = await window.trackaRideApi('get_ride_status', { rideId });
         if (rideCheck && ['accepted', 'arrived', 'ongoing'].includes(rideCheck.status)) {
             console.log('[handleNoDriversFound] Ride status is already accepted/active. Bypassing "No drivers" modal.');
             window.rideAcceptedProcessed = true;
@@ -4089,15 +4086,13 @@ async function handleNoDriversFound(rideId, userPosition, vehicleType) {
     // إخفاء شاشة التحميل الحالية
     document.getElementById('ride-loading-overlay').classList.add('hidden');
 
-    // تحديث حالة الرحلة في قاعدة البيانات
-    await tarhalDB
-        .from('rides')
-        .update({
-            status: 'no_drivers_found',
-            search_ended_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
-        })
-        .eq('id', rideId);
+    // إنهاء البحث عبر واجهة الخادم بعد التحقق من ملكية الرحلة
+    const noDriversResult = await window.trackaRideApi('mark_no_drivers', { rideId });
+    if (!noDriversResult.updated && ['accepted', 'arrived', 'ongoing'].includes(noDriversResult.status)) {
+        window.rideAcceptedProcessed = true;
+        window.location.href = `ride-accepted.html?id=${rideId}`;
+        return;
+    }
 
     // إنشاء نافذة خيارات للمستخدم
     const overlay = document.createElement('div');
@@ -4460,20 +4455,9 @@ async function runSequentialSearch(rideId, requestId, basePrice, totalPrice, dis
             // Try this driver!
             console.log(`[SequentialSearch] Testing driver: ${selectedDriver.name || selectedDriver.driver_id}`);
 
-            // Update ride record in database
+            // تعيين السائق المرشح عبر الخادم مع التحقق من ملكية الرحلة وتوفر السائق
             try {
-                await tarhalDB
-                    .from('rides')
-                    .update({ 
-                        driver_id: selectedDriver.driver_id,
-                        driver_name: selectedDriver.name,
-                        driver_phone: selectedDriver.phone,
-                        status: 'awaiting_driver_acceptance',
-                        notification_sent: true,
-                        driver_rejected: false, // Reset rejection state for new candidate
-                        updated_at: new Date().toISOString()
-                    })
-                    .eq('id', rideId);
+                await window.trackaRideApi('assign_candidate', { rideId, driverId: selectedDriver.driver_id });
             } catch (err) {
                 console.error('Error updating ride to awaiting_driver_acceptance:', err);
                 radiusDone = true;
@@ -4536,11 +4520,7 @@ async function runSequentialSearch(rideId, requestId, basePrice, totalPrice, dis
                 
                 // Fetch current status
                 try {
-                    const { data: currentRide, error: fetchErr } = await tarhalDB
-                        .from('rides')
-                        .select('status, driver_id, driver_rejected')
-                        .eq('id', rideId)
-                        .single();
+                    const { ride: currentRide } = await window.trackaRideApi('get_ride_status', { rideId });
 
                     if (!fetchErr && currentRide) {
                         if (currentRide.status === 'accepted') {
@@ -4573,17 +4553,7 @@ async function runSequentialSearch(rideId, requestId, basePrice, totalPrice, dis
             
             // Reset ride status back to 'searching' and remove driver info so another driver can be found
             try {
-                await tarhalDB
-                    .from('rides')
-                    .update({
-                        driver_id: null,
-                        driver_name: null,
-                        driver_phone: null,
-                        status: 'searching',
-                        driver_rejected: false,
-                        updated_at: new Date().toISOString()
-                    })
-                    .eq('id', rideId);
+                await window.trackaRideApi('reset_candidate', { rideId, driverId: selectedDriver.driver_id });
             } catch (e) {
                 console.error('Error resetting ride status to searching:', e);
             }
@@ -4611,11 +4581,7 @@ function startRideStatusPolling(rideId) {
         if (!rideId) return;
 
         try {
-            const { data, error } = await tarhalDB
-                .from('rides')
-                .select('status')
-                .eq('id', rideId)
-                .single();
+            const { ride: data } = await window.trackaRideApi('get_ride_status', { rideId });
 
             if (error) throw error;
 
@@ -4651,11 +4617,7 @@ function resetRideRequestUI() {
 async function handleDriverRejection(rideId) {
     try {
         // استعادة بيانات الرحلة
-        const { data: ride, error } = await tarhalDB
-            .from('rides')
-            .select('*')
-            .eq('id', rideId)
-            .single();
+        const { ride } = await window.trackaRideApi('get_ride', { rideId });
 
         if (error) throw error;
 
@@ -4706,20 +4668,9 @@ async function handleDriverRejection(rideId) {
             if (pushResult.success) {
                 showNotification(`✅ تم إرسال الطلب لسائق بديل: ${selectedDriver.name}`, 'success');
 
-                // تحديث بيانات السائق في الرحلة
-                await tarhalDB
-                    .from('rides')
-                    .update({
-                        driver_id: selectedDriver.driver_id,
-                        driver_name: selectedDriver.name,
-                        driver_phone: selectedDriver.phone,
-                        status: 'awaiting_driver_acceptance',
-                        notification_sent: true,
-                        notification_id: pushResult.notificationId || null,
-                        previous_driver_id: ride.driver_id, // حفظ السائق السابق
-                        updated_at: new Date().toISOString()
-                    })
-                    .eq('id', rideId);
+                // إعادة الرحلة إلى البحث ثم تعيين المرشح الجديد عبر الخادم
+                await window.trackaRideApi('reset_candidate', { rideId, driverId: ride.driver_id });
+                await window.trackaRideApi('assign_candidate', { rideId, driverId: selectedDriver.driver_id });
 
                 // إظهار واجهة الانتظار للراكب
                 document.getElementById('ride-loading-overlay').classList.remove('hidden');
