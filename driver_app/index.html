@@ -2753,7 +2753,7 @@
         }
     }
 
-    function declineRide() {
+    async function declineRide() {
         const data = window.currentIncomingRide;
 
         document.getElementById('incoming-ride-modal').classList.add('hidden');
@@ -2763,10 +2763,49 @@
         }
         if (window.soundManager) window.soundManager.stopRideRequestSound();
 
-        showNotification('تم رفض الرحلة', 'info');
+        if (!data || !data.ride_id) {
+            showNotification('تعذر تحديد الرحلة لرفضها', 'error');
+            return;
+        }
 
-        if (data && data.ride_id) {
-            tarhalDB.from('rides').update({ driver_rejected: true }).eq('id', data.ride_id);
+        const driverDataStr = localStorage.getItem('tarhal_driver');
+        let driverData = null;
+        try {
+            driverData = driverDataStr ? JSON.parse(driverDataStr) : null;
+        } catch (error) {
+            console.error('Error parsing driver data while declining ride:', error);
+        }
+
+        const token = localStorage.getItem('session_token') || '';
+        if (!driverData || !driverData.id || !token) {
+            showNotification('انتهت الجلسة أو تعذر التحقق من حساب السائق', 'error');
+            return;
+        }
+
+        try {
+            const response = await fetch('/api/rides', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                    action: 'reject',
+                    rideId: data.ride_id,
+                    driverId: driverData.id
+                })
+            });
+            const result = await response.json();
+
+            if (!response.ok || !result.success) {
+                showNotification(result.error || 'تعذر رفض الرحلة حالياً', 'error');
+                return;
+            }
+
+            showNotification('تم رفض الرحلة بنجاح', 'info');
+        } catch (error) {
+            console.error('Decline ride error:', error);
+            showNotification('حدث خطأ أثناء رفض الرحلة', 'error');
         }
     }
 
