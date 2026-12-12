@@ -4457,7 +4457,7 @@ async function runSequentialSearch(rideId, requestId, basePrice, totalPrice, dis
 
             // تعيين السائق المرشح عبر الخادم مع التحقق من ملكية الرحلة وتوفر السائق
             try {
-                await window.trackaRideApi('assign_candidate', { rideId, driverId: selectedDriver.driver_id });
+                await window.trackaRideApi('assign_candidate', { rideId, driverId: selectedDriver.driver_id, radiusKm: radius });
             } catch (err) {
                 console.error('Error updating ride to awaiting_driver_acceptance:', err);
                 radiusDone = true;
@@ -4670,7 +4670,7 @@ async function handleDriverRejection(rideId) {
 
                 // إعادة الرحلة إلى البحث ثم تعيين المرشح الجديد عبر الخادم
                 await window.trackaRideApi('reset_candidate', { rideId, driverId: ride.driver_id });
-                await window.trackaRideApi('assign_candidate', { rideId, driverId: selectedDriver.driver_id });
+                await window.trackaRideApi('assign_candidate', { rideId, driverId: selectedDriver.driver_id, radiusKm: selectedDriver.search_radius_km });
 
                 // إظهار واجهة الانتظار للراكب
                 document.getElementById('ride-loading-overlay').classList.remove('hidden');
@@ -4712,7 +4712,7 @@ async function findAlternativeDriver(userPosition, vehicleType, excludedDriverId
             for (const candidate of sortedCandidates) {
                 const driverLinked = await checkDriverLinked(candidate.driver_id);
                 if (driverLinked) {
-                    return candidate;
+                    return { ...candidate, search_radius_km: radius };
                 }
             }
         }
