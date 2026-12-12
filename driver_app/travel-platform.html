@@ -2655,10 +2655,10 @@ document.getElementById('ride-request-form')?.addEventListener('submit', async f
             created_at: new Date().toISOString()
         };
 
-        const {data, error} = await travelSupabase.from('ride_requests').insert([rideData]).select().single();
+        const {data, error} = await travelSupabase.from('ride_requests').insert([rideData]).select('id').single();
         if (error) throw error;
 
-        if (data?.id) await syncPassengerIdFromWhatsApp(data.id, currentUser.phone);
+        // customer_id is bound by the authenticated/custom-session RLS policy.
 
         showNotification('تم نشر طلب الرحلة بنجاح!', 'success');
         this.reset();
@@ -3122,7 +3122,7 @@ async function loadAvailableRides() {
         }
 
         const {data:requests, error} = await travelSupabase
-            .from('ride_requests').select('*').eq('status','pending').order('created_at',{ascending:false});
+            .from('ride_requests_available').select('*').eq('status','pending').order('created_at',{ascending:false});
 
         if (error) throw error;
 
