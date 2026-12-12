@@ -189,6 +189,19 @@
             to { transform: rotate(360deg); }
         }
     </style>
+<script>
+window.trackaRideApi = async function(action, payload = {}) {
+    const token = localStorage.getItem('session_token') || localStorage.getItem('tarhal_session_token') || '';
+    const response = await fetch('/api/rides', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': token ? `Bearer ${token}` : '' },
+        body: JSON.stringify({ action, ...payload })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'تعذر تنفيذ طلب الرحلة');
+    return result;
+};
+</script>
 </head>
 <body>
 
@@ -328,11 +341,7 @@
         async function fetchRideDetails(rideId) {
             try {
                 console.log('📤 جلب تفاصيل الرحلة من Supabase:', rideId);
-                const { data, error } = await tarhalDB
-                    .from('rides')
-                    .select('*')
-                    .eq('id', rideId)
-                    .single();
+                const { ride: data } = await window.trackaRideApi('get_ride', { rideId });
 
                 if (error) {
                     console.error('❌ خطأ في جلب الرحلة:', error);
