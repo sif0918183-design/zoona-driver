@@ -150,7 +150,7 @@ export default async function handler(req, res) {
                 lng: Number(ride.pickup_lng),
                 v_type: String(ride.vehicle_category || '').toLowerCase(),
                 max_dist: radiusKm * 1000,
-                max_drivers: 5
+                max_drivers: 100
             });
             if (nearbyError) throw nearbyError;
             const isVerifiedCandidate = Array.isArray(nearbyDrivers) && nearbyDrivers.some(
