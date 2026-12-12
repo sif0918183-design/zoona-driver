@@ -3843,11 +3843,11 @@ async function drawDriversOnMap() {
 
     if (!googleMap || !userPosition) return;
     try {
-        // Return only nearby available driver coordinates; never read the table directly.
-        const { data: locations, error } = await tarhalDB.rpc('get_nearby_driver_map_locations', {
+        // Show saved driver positions from the last 72 hours; green means a fresh work-mode heartbeat.
+        const { data: locations, error } = await tarhalDB.rpc('get_nearby_driver_map_locations_v2', {
             p_lat: Number(userPosition.lat),
             p_lng: Number(userPosition.lng),
-            p_radius_m: 20000,
+            p_radius_m: 30000,
             p_limit: 200
         });
 
@@ -3856,13 +3856,15 @@ async function drawDriversOnMap() {
         if (locations && locations.length > 0) {
             locations.forEach(loc => {
                 if (loc.lat != null && loc.lng != null) {
+                    const markerColor = loc.is_working === true ? '#16a34a' : '#111827';
+                    const carSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><path fill="${markerColor}" d="M12 29l4-12c1.2-3.5 4.2-5.8 8-5.8h16c3.8 0 6.8 2.3 8 5.8l4 12 4 3.2c1.3 1 2 2.5 2 4.1V48c0 2.2-1.8 4-4 4h-3v3a3 3 0 0 1-6 0v-3H19v3a3 3 0 0 1-6 0v-3h-3c-2.2 0-4-1.8-4-4V36.3c0-1.6.7-3.1 2-4.1L12 29zm6.2-10.1L15.5 28h33l-2.7-9.1a5 5 0 0 0-4.8-3.5H23a5 5 0 0 0-4.8 3.5zM13 35a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm38 0a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg>`;
                     const marker = new google.maps.Marker({
                         position: { lat: Number(loc.lat), lng: Number(loc.lng) },
                         map: googleMap,
                         icon: {
-                            url: 'https://cdn-icons-png.flaticon.com/512/3202/3202926.png',
-                            scaledSize: new google.maps.Size(35, 35),
-                            anchor: new google.maps.Point(17, 17)
+                            url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(carSvg),
+                            scaledSize: new google.maps.Size(38, 38),
+                            anchor: new google.maps.Point(19, 19)
                         }
                     });
                     mapDriversMarkers.push(marker);
