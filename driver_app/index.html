@@ -3178,15 +3178,24 @@ window.trackaRideApi = async function(action, payload = {}) {
             try {
                 const now = new Date().toISOString();
                 
-                const { error } = await tarhalDB
+                const { data: updatedLocation, error } = await tarhalDB
                     .from('driver_locations')
                     .update({
                         last_seen: now,
                         updated_at: now
                     })
-                    .eq('driver_id', this.driverId);
+                    .eq('driver_id', this.driverId)
+                    .select('driver_id')
+                    .maybeSingle();
 
-                if (error) return false;
+                if (error) {
+                    console.warn('⚠️ Heartbeat update failed:', error.message);
+                    return false;
+                }
+                if (!updatedLocation) {
+                    console.warn('⚠️ Heartbeat matched no driver_locations row; session/RLS identity may be stale.');
+                    return false;
+                }
 
                 this.lastUpdateTime = now;
                 return true;
@@ -3201,8 +3210,12 @@ window.trackaRideApi = async function(action, payload = {}) {
                 clearInterval(this.heartbeatInterval);
             }
 
-            this.updateLastSeen().then(() => {
-                console.log(' First heartbeat sent');
+            this.updateLastSeen().then((success) => {
+                if (success) {
+                    console.log(' First heartbeat sent');
+                } else {
+                    console.warn('⚠️ First heartbeat was not confirmed in driver_locations.');
+                }
             });
 
             this.heartbeatInterval = setInterval(async () => {

@@ -3985,8 +3985,8 @@ async function findNearbyDrivers(userPosition, vehicleType, radiusKm) {
     return locations.map(loc => ({
         ...loc,
         driver_id: loc.driver_id || loc.id,
-        distance: (loc.dist_meters || 0) / 1000, // تحويل المسافة من أمتار إلى كم
-        vehicle_type: loc.car_type || loc.v_type || vehicleType
+        distance: Number(loc.distance ?? loc.dist_meters ?? 0) / 1000, // الدالة تعيد المسافة بالأمتار
+        vehicle_type: loc.vehicle_type || loc.car_type || loc.v_type || vehicleType
     })).sort((a, b) => a.distance - b.distance);
 }
 
