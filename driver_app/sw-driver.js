@@ -1,5 +1,5 @@
-// sw-driver.js - Optimized Service Worker for Driver App (v3)
-const CACHE_NAME = 'tarhal-driver-v3';
+// sw-driver.js - Optimized Service Worker for Driver App (v4)
+const CACHE_NAME = 'tarhal-driver-v4';
 const ASSETS = [
     './',
     './index.html',

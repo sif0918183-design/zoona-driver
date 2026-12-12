@@ -4048,6 +4048,13 @@ window.trackaRideApi = async function(action, payload = {}) {
                 });
         });
         
+        let swRefreshing = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (swRefreshing || localStorage.getItem('active_ride_id')) return;
+            swRefreshing = true;
+            window.location.reload();
+        });
+
         navigator.serviceWorker.addEventListener('message', event => {
             if (event.data.type === 'REQUEST_DRIVER_ID') {
                 if (currentDriver && foreverOnlineManager && foreverOnlineManager.isActive) {
