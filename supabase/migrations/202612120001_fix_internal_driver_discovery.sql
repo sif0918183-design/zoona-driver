@@ -18,14 +18,14 @@ SECURITY DEFINER
 SET search_path = public, extensions, pg_temp
 AS $function$
 DECLARE
-  normalized_type text := lower(trim(v_type));
+  normalized_type text := lower(trim($3));
 BEGIN
-  IF lat IS NULL OR lng IS NULL
-     OR lat < -90 OR lat > 90
-     OR lng < -180 OR lng > 180
+  IF $1 IS NULL OR $2 IS NULL
+     OR $1 < -90 OR $1 > 90
+     OR $2 < -180 OR $2 > 180
      OR normalized_type IS NULL OR normalized_type = ''
-     OR max_dist IS NULL OR max_dist < 1 OR max_dist > 100000
-     OR max_drivers IS NULL OR max_drivers < 1 OR max_drivers > 50 THEN
+     OR $4 IS NULL OR $4 < 1 OR $4 > 100000
+     OR $5 IS NULL OR $5 < 1 OR $5 > 50 THEN
     RETURN;
   END IF;
 
@@ -34,7 +34,7 @@ BEGIN
     dl.driver_id,
     ST_Distance(
       ST_SetSRID(ST_MakePoint(dl.lng, dl.lat), 4326)::geography,
-      ST_SetSRID(ST_MakePoint(lng, lat), 4326)::geography
+      ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography
     ) AS distance,
     COALESCE(
       NULLIF(lower(trim(dl.car_type)), ''),
@@ -58,11 +58,11 @@ BEGIN
     ) = normalized_type
     AND ST_DWithin(
       ST_SetSRID(ST_MakePoint(dl.lng, dl.lat), 4326)::geography,
-      ST_SetSRID(ST_MakePoint(lng, lat), 4326)::geography,
-      max_dist
+      ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography,
+      $4
     )
   ORDER BY distance ASC
-  LIMIT max_drivers;
+  LIMIT $5;
 END;
 $function$;
 
