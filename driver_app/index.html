@@ -1296,15 +1296,25 @@ window.trackaRideApi = async function(action, payload = {}) {
     // ============================================
 
     // Supabase Configuration
-    const sessionToken = localStorage.getItem('session_token') || localStorage.getItem('tarhal_admin_token');
+    const getTrackaSessionToken = () =>
+        localStorage.getItem('session_token') ||
+        localStorage.getItem('tarhal_session_token') ||
+        localStorage.getItem('tarhal_admin_token') || '';
+
+    // Read the HMAC session token for every REST request. The login flow can
+    // replace the token after this page has already created the Supabase client.
+    const trackaSessionFetch = (input, init = {}) => {
+        const headers = new Headers(init.headers || {});
+        const token = getTrackaSessionToken();
+        if (token) headers.set('x-session-token', token);
+        else headers.delete('x-session-token');
+        return fetch(input, { ...init, headers });
+    };
+
     const sbUrl = window.SB_URL || 'https://zsmlyiygjagmhnglrhoa.supabase.co';
     const sbKey = window.SB_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpzbWx5aXlnamFnbWhuZ2xyaG9hIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDEzMjQ5NTUsImV4cCI6MjA1NjkwMDk1NX0.3iSvh3nL75f284sS6GkInlIny3e_1x8eH0p7J1vR9xQ';
     const tarhalDB = supabase.createClient(sbUrl, sbKey, {
-        global: {
-            headers: {
-                'x-session-token': sessionToken || ''
-            }
-        }
+        global: { fetch: trackaSessionFetch }
     });
 
     let supabaseAdmin = null;
@@ -3014,6 +3024,10 @@ window.trackaRideApi = async function(action, payload = {}) {
 
             try {
                 await this.ensureDriverLocationRecord(providedPosition);
+                const initialHeartbeatOk = await this.updateLastSeen();
+                if (!initialHeartbeatOk) {
+                    throw new Error('تعذر تأكيد تحديث نبض الموقع في قاعدة البيانات.');
+                }
                 this.lastUpdateTime = new Date().toISOString();
                 this.startHeartbeat();
                 this.startConnectionWatchdog();
@@ -3081,21 +3095,27 @@ window.trackaRideApi = async function(action, payload = {}) {
                 };
 
                 if (data) {
-                    const { error: updateError } = await tarhalDB
+                    const { data: updatedRow, error: updateError } = await tarhalDB
                         .from('driver_locations')
                         .update(locationData)
-                        .eq('driver_id', this.driverId);
+                        .eq('driver_id', this.driverId)
+                        .select('driver_id')
+                        .maybeSingle();
 
                     if (updateError) throw updateError;
+                    if (!updatedRow) throw new Error('لم يتم تحديث سجل الموقع؛ تحقق من صلاحية جلسة السائق.');
                 } else {
-                    const { error: insertError } = await tarhalDB
+                    const { data: insertedRow, error: insertError } = await tarhalDB
                         .from('driver_locations')
                         .insert({
                             driver_id: this.driverId,
                             ...locationData
-                        });
+                        })
+                        .select('driver_id')
+                        .single();
 
                     if (insertError) throw insertError;
+                    if (!insertedRow) throw new Error('لم يتم إنشاء سجل موقع السائق.');
                 }
                 
                 console.log('✅ Driver location record ensured');
@@ -3135,15 +3155,17 @@ window.trackaRideApi = async function(action, payload = {}) {
             try {
                 const now = new Date().toISOString();
                 
-                const { error } = await tarhalDB
+                const { data, error } = await tarhalDB
                     .from('driver_locations')
                     .update({
                         last_seen: now,
                         updated_at: now
                     })
-                    .eq('driver_id', this.driverId);
+                    .eq('driver_id', this.driverId)
+                    .select('driver_id')
+                    .maybeSingle();
 
-                if (error) return false;
+                if (error || !data) return false;
 
                 this.lastUpdateTime = now;
                 return true;
@@ -3158,8 +3180,14 @@ window.trackaRideApi = async function(action, payload = {}) {
                 clearInterval(this.heartbeatInterval);
             }
 
-            this.updateLastSeen().then(() => {
-                console.log(' First heartbeat sent');
+            this.updateLastSeen().then((success) => {
+                if (success) {
+                    console.log(' First heartbeat sent');
+                } else {
+                    console.warn(' First heartbeat did not update a driver row; attempting recovery');
+                    this.reconnectAttempts++;
+                    this.recoverConnection();
+                }
             });
 
             this.heartbeatInterval = setInterval(async () => {
@@ -3201,8 +3229,8 @@ window.trackaRideApi = async function(action, payload = {}) {
                         .eq('driver_id', this.driverId)
                         .maybeSingle();
 
-                    if (error) {
-                        console.warn('⚠️ Connection watchdog detected issue');
+                    if (error || !data) {
+                        console.warn('⚠️ Connection watchdog detected a missing/blocked location row');
                         await this.recoverConnection();
                     }
                     
@@ -3493,7 +3521,8 @@ window.trackaRideApi = async function(action, payload = {}) {
             foreverOnlineManager = new ForeverOnlineManager(currentDriver);
             setTimeout(async () => {
                 try {
-                    await foreverOnlineManager.activate();
+                    const restored = await foreverOnlineManager.activate();
+                    if (!restored) throw new Error('تعذر استعادة اتصال الموقع في قاعدة البيانات.');
                     console.log('✅ FOREVER ONLINE mode restored');
                 } catch (error) {
                     console.error('❌ Failed to restore forever online:', error);

@@ -1149,13 +1149,21 @@
 // ============================================
 // GLOBAL CONFIG
 // ============================================
-const travelToken = localStorage.getItem('session_token');
+const getTrackaSessionToken = () =>
+    localStorage.getItem('session_token') ||
+    localStorage.getItem('tarhal_session_token') ||
+    localStorage.getItem('tarhal_admin_token') || '';
+
+const trackaSessionFetch = (input, init = {}) => {
+    const headers = new Headers(init.headers || {});
+    const token = getTrackaSessionToken();
+    if (token) headers.set('x-session-token', token);
+    else headers.delete('x-session-token');
+    return fetch(input, { ...init, headers });
+};
+
 const travelSupabase = supabase.createClient(window.SB_URL, window.SB_KEY, {
-    global: {
-        headers: {
-            'x-session-token': travelToken || ''
-        }
-    }
+    global: { fetch: trackaSessionFetch }
 });
 
 // State
@@ -1171,6 +1179,7 @@ let availableRides = [];
 let activeTripData = null;
 let activeTripSubscription = null;
 let messageSubscription = null;
+let chatRefreshInterval = null;
 let rideStatusSubscription = null;
 let passengerRefreshInterval = null;
 let driverRefreshInterval = null;
@@ -2488,7 +2497,7 @@ document.getElementById('ride-request-form')?.addEventListener('submit', async f
         const data = resData.ride;
         // customer_id is bound by the authenticated/custom-session RLS policy.
 
-        sendTravelPush({
+        const pushResult = await sendTravelPush({
             type: 'NEW_TRAVEL_REQUEST',
             rideId: data.id,
             fromCity: fromCity,
@@ -2496,7 +2505,17 @@ document.getElementById('ride-request-form')?.addEventListener('submit', async f
             vehicleCategory: cat.name_ar || cat.name
         });
 
-        showNotification('تم نشر طلب الرحلة بنجاح!', 'success');
+        if (pushResult.success && Number(pushResult.sentCount) > 0) {
+            const sent = Number(pushResult.sentCount);
+            const failed = Number(pushResult.failedCount || 0);
+            if (failed > 0) {
+                showNotification(`تم نشر الطلب وإرسال إشعارات إلى ${sent} سائق، وتعذر الإرسال إلى ${failed} بسبب رموز إشعار تحتاج تحديثاً.`, 'warning');
+            } else {
+                showNotification(`تم نشر طلب الرحلة وإرسال إشعارات إلى ${sent} سائق.`, 'success');
+            }
+        } else {
+            showNotification('تم نشر طلب الرحلة، لكن لم نتمكن من تأكيد إرسال إشعارات للسائقين. سيظل الطلب منشوراً.', 'warning');
+        }
         this.reset();
         document.querySelectorAll('.vehicle-category').forEach(c => c.classList.remove('selected'));
         document.getElementById('price-preview').classList.add('hidden');
@@ -3487,7 +3506,7 @@ async function loadDriverChats() {
 
         const rideIds = acceptances.map(a => a.ride_id);
         const {data:rideRequests} = await travelSupabase
-            .from('ride_requests').select('id,passenger_name,customer_id,status,driver_id').in('id',rideIds);
+            .from('ride_requests').select('id,passenger_name,customer_id,status,driver_id,commission_status').in('id',rideIds);
 
         const rideMap = {};
         (rideRequests||[]).forEach(r => { rideMap[r.id] = r; });
@@ -3498,7 +3517,7 @@ async function loadDriverChats() {
             const rideInfo = rideMap[rideId];
             if (!rideInfo) continue;
 
-            const isFinal = (rideInfo.status === 'driver_selected' || rideInfo.status === 'confirmed' || rideInfo.status === 'in_progress') && rideInfo.driver_id === currentUser.id;
+            const isFinal = (rideInfo.commission_status === 'held' || rideInfo.status === 'confirmed' || rideInfo.status === 'in_progress') && rideInfo.driver_id === currentUser.id;
             const displayName = isFinal ? (rideInfo.passenger_name || 'راكب تراكا') : 'راكب تراكا';
 
             const {data:msgs} = await travelSupabase
@@ -3506,8 +3525,8 @@ async function loadDriverChats() {
 
             if (!msgs || msgs.length === 0) continue;
             const last = msgs[0];
-            const passengerSent = msgs.some(m => m.sender_id !== currentUser.id);
-            if (!passengerSent && !isFinal) continue;
+            // Accepted drivers retain access to the conversation regardless of who sent last.
+            // Passenger identity stays hidden until commission is held.
 
             const unreadCount = await getUnreadCount(rideId, last.id, last.sender_id);
             chats.push({
@@ -3685,6 +3704,7 @@ async function openChatSimple(chatId, userName, rideId, showFullName = false) {
         window.location.hash = '#chat-' + rideIdForChat;
     }
     loadChatMessages(rideIdForChat);
+    startChatPolling(rideIdForChat);
 }
 
 function startChatWithPassenger(rideId, passengerName) {
@@ -3694,6 +3714,7 @@ function startChatWithPassenger(rideId, passengerName) {
     document.getElementById('chat-modal').classList.remove('hidden');
     updateChatBannerRideDetails(rideId);
     loadChatMessages(rideId);
+    startChatPolling(rideId);
 }
 
 async function loadChatMessages(chatId) {
@@ -3728,6 +3749,23 @@ async function loadChatMessages(chatId) {
     }
 }
 
+function startChatPolling(chatId) {
+    stopChatPolling();
+    chatRefreshInterval = setInterval(() => {
+        const modal = document.getElementById('chat-modal');
+        if (currentChat && currentChat.ride_id === chatId && modal && !modal.classList.contains('hidden')) {
+            loadChatMessages(chatId);
+        }
+    }, 5000);
+}
+
+function stopChatPolling() {
+    if (chatRefreshInterval) {
+        clearInterval(chatRefreshInterval);
+        chatRefreshInterval = null;
+    }
+}
+
 function displayMessages(messages) {
     const container = document.getElementById('chat-messages');
     if (!container) return;
@@ -3759,16 +3797,29 @@ function filterChatMessage(message) {
     return {filtered, hasViolation};
 }
 
-function sendTravelPush(payload) {
-    const sessionToken = localStorage.getItem('session_token') || localStorage.getItem('tarhal_session_token');
-    fetch('/api/travel-push', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Authorization': sessionToken ? `Bearer ${sessionToken}` : ''
-        },
-        body: JSON.stringify(payload)
-    }).catch(() => {});
+async function sendTravelPush(payload) {
+    const sessionToken = getTrackaSessionToken();
+    if (!sessionToken) return { success: false, error: 'جلسة المستخدم غير متاحة' };
+
+    try {
+        const response = await fetch('/api/travel-push', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${sessionToken}`
+            },
+            body: JSON.stringify(payload)
+        });
+        const result = await response.json().catch(() => ({}));
+        return {
+            ...result,
+            success: response.ok && result.success !== false,
+            httpStatus: response.status
+        };
+    } catch (error) {
+        console.error('Travel push request failed:', error);
+        return { success: false, error: error.message || 'تعذر الاتصال بخدمة الإشعارات' };
+    }
 }
 
 async function sendMessage() {
@@ -3795,7 +3846,7 @@ async function sendMessage() {
 
     try {
         const rideIdForChat = currentChat.ride_id || currentChat.id;
-        await travelSupabase.from('ride_chats').insert([{
+        const { error: insertError } = await travelSupabase.from('ride_chats').insert([{
             ride_id: rideIdForChat,
             sender_id: currentUser.id,
             sender_name: currentUser.full_name || (userType === 'passenger' ? 'راكب' : 'سائق'),
@@ -3804,7 +3855,10 @@ async function sendMessage() {
             created_at: new Date().toISOString()
         }]);
 
-        sendTravelPush({
+        // Never display a message as sent unless the database confirms the insert.
+        if (insertError) throw insertError;
+
+        const pushPromise = sendTravelPush({
             type: 'NEW_CHAT_MESSAGE',
             rideId: rideIdForChat,
             senderType: userType,
@@ -3821,13 +3875,24 @@ async function sendMessage() {
         container.scrollTop = container.scrollHeight;
 
         if (userType === 'driver') loadDriverChats(); else loadPassengerChats();
+
+        const pushResult = await pushPromise;
+        if (!pushResult.success || pushResult.sent === false) {
+            if (pushResult.reason === 'no_driver_id' || pushResult.reason === 'no_accepted_drivers') {
+                showNotification('تم حفظ الرسالة. سيصل إشعار للسائق عند قبول أحد السائقين للطلب.', 'info');
+            } else {
+                showNotification('تم حفظ الرسالة، لكن تعذر تأكيد وصول إشعار للطرف الآخر. ستبقى الرسالة محفوظة داخل المحادثة.', 'warning');
+            }
+        }
     } catch(err) {
-        showNotification('خطأ في إرسال الرسالة: ' + err.message, 'error');
+        console.error('Error saving chat message:', err);
+        showNotification('تعذر حفظ الرسالة: ' + err.message, 'error');
     }
 }
 
 function closeChat() {
     document.getElementById('chat-modal').classList.add('hidden');
+    stopChatPolling();
     currentChat = null;
 
     if (window.location.hash) {

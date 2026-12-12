@@ -328,7 +328,32 @@ async function sendQuietPush(token, title, body, data = {}) {
         return { sent: true };
     } catch (error) {
         console.error('Error sending push:', error);
-        return { sent: false, error: error.message };
+        return { sent: false, error: error.message, errorCode: error.code || null };
+    }
+}
+
+function isInvalidFcmTokenResult(result) {
+    const code = String(result?.errorCode || '').toLowerCase();
+    const message = String(result?.error || '').toLowerCase();
+    return code === 'messaging/registration-token-not-registered' ||
+        code === 'messaging/invalid-registration-token' ||
+        (code === 'messaging/invalid-argument' && message.includes('registration token'));
+}
+
+async function clearInvalidDriverToken(driverId, token) {
+    if (!driverId || !token) return;
+    try {
+        const { error } = await db.from('drivers')
+            .update({ fcm_token: null })
+            .eq('id', driverId)
+            .eq('fcm_token', token);
+        if (error) {
+            console.error('Failed to clear invalid FCM token for driver:', driverId, error.message);
+        } else {
+            console.log('Cleared confirmed invalid FCM token for driver:', driverId);
+        }
+    } catch (error) {
+        console.error('Failed to clear invalid FCM token for driver:', driverId, error.message);
     }
 }
 
@@ -604,54 +629,79 @@ export default async function handler(req, res) {
                 return res.status(200).json({ success: true, ...result });
             }
 
-            // 3.2 راكب أرسل رسالة → إشعار للسائق
+            // 3.2 الراكب أرسل رسالة:
+            // قبل الاختيار النهائي نبلغ جميع السائقين الذين قبلوا الطلب،
+            // وبعد الاختيار نبلغ السائق المختار فقط.
             if (senderType === 'passenger') {
-                const { data: ride } = await db.from('ride_requests')
+                const { data: ride, error: rideError } = await db.from('ride_requests')
                     .select('driver_id')
                     .eq('id', rideId)
                     .single();
 
-                let recipientDriverId = ride?.driver_id;
+                if (rideError || !ride) {
+                    return res.status(404).json({ success: false, error: 'الطلب غير موجود' });
+                }
 
-                // إذا لم يتم اختيار سائق بعد، جلب آخر سائق قبل الرحلة
-                if (!recipientDriverId) {
-                    const { data: acc } = await db.from('ride_driver_acceptances')
+                let recipientDriverIds = [];
+                if (ride.driver_id) {
+                    recipientDriverIds = [ride.driver_id];
+                } else {
+                    const { data: acceptances, error: acceptanceError } = await db.from('ride_driver_acceptances')
                         .select('driver_id')
                         .eq('ride_id', rideId)
-                        .eq('status', 'accepted')
-                        .order('accepted_at', { ascending: false })
-                        .limit(1)
-                        .single();
-                    recipientDriverId = acc?.driver_id;
+                        .eq('status', 'accepted');
+                    if (acceptanceError) throw acceptanceError;
+                    recipientDriverIds = [...new Set((acceptances || []).map(item => item.driver_id).filter(Boolean))];
                 }
 
-                if (!recipientDriverId) {
-                    return res.status(200).json({ 
-                        success: false, 
-                        reason: 'no_driver_id' 
+                if (recipientDriverIds.length === 0) {
+                    return res.status(200).json({
+                        success: false,
+                        reason: 'no_accepted_drivers',
+                        sentCount: 0,
+                        failedCount: 0
                     });
                 }
 
-                const driver = await getDriverFcm(recipientDriverId);
-                if (!driver?.fcm_token) {
-                    return res.status(200).json({ 
-                        success: false, 
-                        reason: 'no_driver_token' 
-                    });
-                }
+                let sentCount = 0;
+                let failedCount = 0;
+                let skippedCount = 0;
 
-                const result = await sendQuietPush(
-                    driver.fcm_token,
-                    `💬 رسالة من الراكب - تراكا`,
-                    preview,
-                    {
-                        type: 'NEW_CHAT_MESSAGE',
-                        ride_id: String(rideId),
-                        url: `/driver_app/travel-platform.html#chat-${rideId}`
+                for (const recipientDriverId of recipientDriverIds) {
+                    const driver = await getDriverFcm(recipientDriverId);
+                    if (!driver?.fcm_token) {
+                        skippedCount++;
+                        continue;
                     }
-                );
-                
-                return res.status(200).json({ success: true, ...result });
+
+                    const result = await sendQuietPush(
+                        driver.fcm_token,
+                        '💬 رسالة من الراكب - تراكا',
+                        preview,
+                        {
+                            type: 'NEW_CHAT_MESSAGE',
+                            ride_id: String(rideId),
+                            url: `/driver_app/travel-platform.html#chat-${rideId}`
+                        }
+                    );
+
+                    if (result.sent) {
+                        sentCount++;
+                    } else {
+                        failedCount++;
+                        if (isInvalidFcmTokenResult(result)) {
+                            await clearInvalidDriverToken(recipientDriverId, driver.fcm_token);
+                        }
+                    }
+                }
+
+                return res.status(200).json({
+                    success: sentCount > 0,
+                    sentCount,
+                    failedCount,
+                    skippedCount,
+                    recipientCount: recipientDriverIds.length
+                });
             }
 
             return res.status(400).json({ 
@@ -860,6 +910,9 @@ export default async function handler(req, res) {
                         const errReason = result.error || result.reason || 'Unknown error';
                         errorTypeCounts[errReason] = (errorTypeCounts[errReason] || 0) + 1;
                         console.log(`❌ FCM push failed for driver ${driver.id}: ${errReason}`);
+                        if (isInvalidFcmTokenResult(result)) {
+                            await clearInvalidDriverToken(driver.id, driver.fcm_token);
+                        }
                     }
                 } catch (pushErr) {
                     failedCount++;
