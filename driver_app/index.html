@@ -3180,8 +3180,14 @@ window.trackaRideApi = async function(action, payload = {}) {
                 clearInterval(this.heartbeatInterval);
             }
 
-            this.updateLastSeen().then(() => {
-                console.log(' First heartbeat sent');
+            this.updateLastSeen().then((success) => {
+                if (success) {
+                    console.log(' First heartbeat sent');
+                } else {
+                    console.warn(' First heartbeat did not update a driver row; attempting recovery');
+                    this.reconnectAttempts++;
+                    this.recoverConnection();
+                }
             });
 
             this.heartbeatInterval = setInterval(async () => {
@@ -3223,8 +3229,8 @@ window.trackaRideApi = async function(action, payload = {}) {
                         .eq('driver_id', this.driverId)
                         .maybeSingle();
 
-                    if (error) {
-                        console.warn('⚠️ Connection watchdog detected issue');
+                    if (error || !data) {
+                        console.warn('⚠️ Connection watchdog detected a missing/blocked location row');
                         await this.recoverConnection();
                     }
                     
