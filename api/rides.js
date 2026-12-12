@@ -131,7 +131,7 @@ export default async function handler(req, res) {
             }
 
             const { data: ride, error: rideError } = await supabase.from('rides')
-                .select('id, passenger_id, driver_id, status')
+                .select('id, passenger_id, driver_id, status, pickup_lat, pickup_lng, vehicle_category')
                 .eq('id', rideId).maybeSingle();
             if (rideError) throw rideError;
             if (!ride || String(ride.passenger_id) !== String(session.id)) {
@@ -139,6 +139,25 @@ export default async function handler(req, res) {
             }
             if (ride.status !== 'searching' || ride.driver_id) {
                 return res.status(409).json({ success: false, error: 'لم تعد الرحلة متاحة لتعيين سائق جديد' });
+            }
+
+            const radiusKm = Number(req.body.radiusKm);
+            if (![3, 5, 6, 8, 10, 12].includes(radiusKm)) {
+                return res.status(400).json({ success: false, error: 'نطاق البحث غير صالح' });
+            }
+            const { data: nearbyDrivers, error: nearbyError } = await supabase.rpc('get_nearest_drivers_v2', {
+                lat: Number(ride.pickup_lat),
+                lng: Number(ride.pickup_lng),
+                v_type: String(ride.vehicle_category || '').toLowerCase(),
+                max_dist: radiusKm * 1000,
+                max_drivers: 5
+            });
+            if (nearbyError) throw nearbyError;
+            const isVerifiedCandidate = Array.isArray(nearbyDrivers) && nearbyDrivers.some(
+                candidate => String(candidate.driver_id) === String(driverId)
+            );
+            if (!isVerifiedCandidate) {
+                return res.status(403).json({ success: false, error: 'السائق المحدد ليس ضمن السائقين المتاحين في نطاق البحث' });
             }
 
             const { data: driver, error: driverError } = await supabase.from('drivers')
