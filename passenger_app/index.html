@@ -3317,8 +3317,6 @@ async function checkForActiveRide() {
     try {
         const { ride: data } = await window.trackaRideApi('get_active_ride');
 
-        if (error) throw error;
-
         if (data) {
             console.log('🚀 Active ride found:', data.id, 'Status:', data.status);
 
@@ -4583,8 +4581,6 @@ function startRideStatusPolling(rideId) {
         try {
             const { ride: data } = await window.trackaRideApi('get_ride_status', { rideId });
 
-            if (error) throw error;
-
             console.log(`🔍 Polling status for ride ${rideId}: ${data.status}`);
 
             if (data && ['accepted', 'arrived', 'ongoing'].includes(data.status)) {
@@ -4618,8 +4614,6 @@ async function handleDriverRejection(rideId) {
     try {
         // استعادة بيانات الرحلة
         const { ride } = await window.trackaRideApi('get_ride', { rideId });
-
-        if (error) throw error;
 
         // البحث عن سائق بديل
         const userPosition = {
