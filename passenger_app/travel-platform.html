@@ -1321,8 +1321,15 @@ function initBackgroundActiveTripChecker() {
 }
 
 async function handleHashRouting() {
+    const routeRequestId = (window.__trackaHashRouteRequestId || 0) + 1;
+    window.__trackaHashRouteRequestId = routeRequestId;
     const hash = window.location.hash;
+    const routeIsCurrent = () =>
+        window.__trackaHashRouteRequestId === routeRequestId &&
+        window.location.hash === hash &&
+        !window.chatClosedByUser;
     if (!hash) {
+        window.chatClosedByUser = true;
         const chatModal = document.getElementById('chat-modal');
         if (chatModal && !chatModal.classList.contains('hidden')) {
             chatModal.classList.add('hidden');
@@ -1357,10 +1364,13 @@ async function handleHashRouting() {
 
         const tabId = userType === 'passenger' ? 'active-chats' : 'driver-chats';
         const button = document.querySelector(`.tab[onclick*="${tabId}"]`);
+        if (window.chatClosedByUser || window.location.hash !== hash) return;
         if (button) await showTab(tabId, button);
+        if (!routeIsCurrent()) return;
 
         try {
             const {data:ride} = await travelSupabase.from('ride_requests').select('*').eq('id', rideId).single();
+            if (!routeIsCurrent()) return;
             if (ride) {
                 const isCommissionHeld = ride.commission_status === 'held' || ride.status === 'confirmed' || ride.status === 'in_progress';
                 if (userType === 'passenger') {
@@ -3891,6 +3901,8 @@ async function sendMessage() {
 }
 
 function closeChat() {
+    window.chatClosedByUser = true;
+    window.__trackaHashRouteRequestId = (window.__trackaHashRouteRequestId || 0) + 1;
     document.getElementById('chat-modal').classList.add('hidden');
     stopChatPolling();
     currentChat = null;
