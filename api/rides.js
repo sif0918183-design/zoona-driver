@@ -586,6 +586,77 @@ export default async function handler(req, res) {
             return res.status(200).json({ success: true });
         }
 
+        // --- 6b. REPORT DRIVER CANCELLATION REQUEST (PASSENGER) ---
+        if (action === 'report_driver_cancellation') {
+            const { rideId, driverId, reason } = req.body;
+
+            if (!rideId || !driverId) {
+                return res.status(400).json({ success: false, error: 'rideId and driverId are required' });
+            }
+
+            if (!session || session.role !== 'passenger' || !session.id) {
+                return res.status(403).json({ success: false, error: 'غير مصرح: يجب أن تكون راكباً لتسجيل البلاغ' });
+            }
+
+            const { data: ride, error: rideError } = await supabase
+                .from('rides')
+                .select('id, passenger_id, driver_id, status, created_at')
+                .eq('id', rideId)
+                .maybeSingle();
+
+            if (rideError) throw rideError;
+            if (!ride) {
+                return res.status(404).json({ success: false, error: 'الرحلة غير موجودة' });
+            }
+            if (String(ride.passenger_id).trim() !== String(session.id).trim()) {
+                return res.status(403).json({ success: false, error: 'غير مصرح لك بتسجيل بلاغ على رحلة راكب آخر' });
+            }
+            if (String(ride.driver_id).trim() !== String(driverId).trim()) {
+                return res.status(403).json({ success: false, error: 'السائق لا يطابق سائق الرحلة' });
+            }
+
+            const rideAgeMs = Date.now() - new Date(ride.created_at).getTime();
+            if (!Number.isFinite(rideAgeMs) || rideAgeMs > 2 * 60 * 60 * 1000) {
+                return res.status(409).json({ success: false, error: 'لا يمكن تسجيل بلاغ على رحلة قديمة' });
+            }
+
+            const { data: driver, error: driverError } = await supabase
+                .from('drivers')
+                .select('id, cancel_report_count')
+                .eq('id', driverId)
+                .maybeSingle();
+
+            if (driverError) throw driverError;
+            if (!driver) {
+                return res.status(404).json({ success: false, error: 'السائق غير موجود' });
+            }
+
+            const nextCount = Number(driver.cancel_report_count || 0) + 1;
+            const update = { cancel_report_count: nextCount };
+            let banUntil = null;
+
+            if (nextCount >= 2) {
+                banUntil = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+                update.is_banned = true;
+                update.ban_until = banUntil;
+                update.ban_reason = reason || 'طلب من الراكب إلغاء الرحلة أكثر من مرة';
+            }
+
+            const { error: updateError } = await supabase
+                .from('drivers')
+                .update(update)
+                .eq('id', driverId);
+
+            if (updateError) throw updateError;
+
+            return res.status(200).json({
+                success: true,
+                count: nextCount,
+                banned: nextCount >= 2,
+                banUntil
+            });
+        }
+
         // --- 7. BAN DRIVER (24 HOURS - ADMIN ONLY) ---
         if (action === 'ban_driver') {
             const { driverId, reason } = req.body;

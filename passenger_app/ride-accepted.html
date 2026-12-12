@@ -271,12 +271,27 @@ window.trackaRideApi = async function(action, payload = {}) {
         // ==============================================
         // تكوين Supabase
         // ==============================================
-        const sessionToken = localStorage.getItem('session_token') || localStorage.getItem('tarhal_admin_token');
+        function getPassengerSessionToken() {
+            return localStorage.getItem('session_token')
+                || localStorage.getItem('tarhal_session_token')
+                || localStorage.getItem('tarhal_admin_token')
+                || '';
+        }
+
+        function withPassengerSessionToken(input, init = {}) {
+            const headers = new Headers(input instanceof Request ? input.headers : undefined);
+            if (init.headers) {
+                new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+            }
+            const token = getPassengerSessionToken();
+            if (token) headers.set('x-session-token', token);
+            else headers.delete('x-session-token');
+            return fetch(input, { ...init, headers });
+        }
+
         const tarhalDB = supabase.createClient(window.SB_URL, window.SB_KEY, {
             global: {
-                headers: {
-                    'x-session-token': sessionToken || ''
-                }
+                fetch: withPassengerSessionToken
             }
         });
 
@@ -322,6 +337,9 @@ window.trackaRideApi = async function(action, payload = {}) {
                     window.SB_URL,
                     serviceRoleKey,
                     {
+                        global: {
+                            fetch: withPassengerSessionToken
+                        },
                         auth: {
                             autoRefreshToken: false,
                             persistSession: false
@@ -482,9 +500,9 @@ window.trackaRideApi = async function(action, payload = {}) {
                     const db = supabaseAdmin || tarhalDB;
                     const { data, error } = await db
                         .from('driver_locations')
-                        .select('lat, lng, last_updated')
+                        .select('lat, lng, updated_at')
                         .eq('driver_id', currentDriverId)
-                        .order('last_updated', { ascending: false })
+                        .order('updated_at', { ascending: false })
                         .limit(1)
                         .maybeSingle();
                     
@@ -600,9 +618,9 @@ window.trackaRideApi = async function(action, payload = {}) {
                 const db = supabaseAdmin || tarhalDB;
                 const { data, error } = await db
                     .from('driver_locations')
-                    .select('lat, lng, last_updated')
+                    .select('lat, lng, updated_at')
                     .eq('driver_id', currentDriverId)
-                    .order('last_updated', { ascending: false })
+                    .order('updated_at', { ascending: false })
                     .limit(1)
                     .maybeSingle();
                 
@@ -660,7 +678,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                         .from('driver_locations')
                         .select('lat, lng')
                         .eq('driver_id', currentDriverId)
-                        .order('last_updated', { ascending: false })
+                        .order('updated_at', { ascending: false })
                         .limit(1)
                         .maybeSingle();
                     
@@ -1103,6 +1121,9 @@ window.trackaRideApi = async function(action, payload = {}) {
                         window.SB_URL,
                         serviceRoleKey,
                         {
+                            global: {
+                                fetch: withPassengerSessionToken
+                            },
                             auth: {
                                 autoRefreshToken: false,
                                 persistSession: false
@@ -1246,38 +1267,33 @@ window.trackaRideApi = async function(action, payload = {}) {
         // ==============================================
         async function banDriver(driverId) {
             try {
-                const db = supabaseAdmin || tarhalDB;
+                const token = localStorage.getItem('session_token')
+                    || localStorage.getItem('tarhal_session_token')
+                    || localStorage.getItem('tarhal_admin_token')
+                    || '';
 
-                // Get current driver record to check previous cancellation report count
-                const { data: driver } = await db.from('drivers').select('cancel_report_count').eq('id', driverId).single();
-                const currentCount = (driver?.cancel_report_count || 0) + 1;
+                const response = await fetch('/api/rides', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': token ? `Bearer ${token}` : ''
+                    },
+                    body: JSON.stringify({
+                        action: 'report_driver_cancellation',
+                        rideId: currentRideId,
+                        driverId
+                    })
+                });
 
-                if (currentCount >= 2) {
-                    const banEndTime = new Date();
-                    banEndTime.setHours(banEndTime.getHours() + 24);
+                const data = await response.json();
+                if (!response.ok || !data.success) {
+                    throw new Error(data.error || 'فشل تسجيل البلاغ');
+                }
 
-                    await db
-                        .from('drivers')
-                        .update({
-                            is_banned: true,
-                            ban_reason: 'طلب من الراكب إلغاء الرحلة أكثر من مرة',
-                            ban_until: banEndTime.toISOString(),
-                            cancel_report_count: currentCount
-                        })
-                        .eq('id', driverId);
-
+                if (data.banned) {
                     alert('🚫 تم تعليق حساب السائق لمدة 24 ساعة لتكرار طلب الإلغاء');
-                    console.log('✅ تم تعليق حساب السائق (التكرار الثاني):', driverId);
                 } else {
-                    await db
-                        .from('drivers')
-                        .update({
-                            cancel_report_count: currentCount
-                        })
-                        .eq('id', driverId);
-
                     alert('⚠️ تم تسجيل البلاغ، ولن يتم تعليق السائق إلا عند تكرار طلب الإلغاء للمرة الثانية.');
-                    console.log('⚠️ تم تسجيل البلاغ الأول للسائق بدون تعليق:', driverId);
                 }
             } catch (error) {
                 console.error('خطأ في تسجيل البلاغ أو تعليق السائق:', error);

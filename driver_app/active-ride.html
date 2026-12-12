@@ -600,9 +600,9 @@ window.trackaRideApi = async function(action, payload = {}) {
                         .update({
                             lat: latitude,
                             lng: longitude,
-                            last_updated: now,
                             last_seen: now,
-                            updated_at: now
+                            updated_at: now,
+                            is_available: false
                         })
                         .eq('driver_id', currentDriverId);
                     if (error) throw error;
@@ -613,7 +613,6 @@ window.trackaRideApi = async function(action, payload = {}) {
                             driver_id: currentDriverId,
                             lat: latitude,
                             lng: longitude,
-                            last_updated: now,
                             last_seen: now,
                             updated_at: now,
                             is_online: true,

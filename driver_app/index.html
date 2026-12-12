@@ -3054,6 +3054,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                 await this.ensureDriverLocationRecord(providedPosition);
                 this.lastUpdateTime = new Date().toISOString();
                 this.startHeartbeat();
+                this.startLocationWatch();
                 this.startConnectionWatchdog();
                 this.setupEventListeners();
                 
@@ -3230,6 +3231,53 @@ window.trackaRideApi = async function(action, payload = {}) {
                     this.reconnectAttempts++;
                 }
             }, 20000);
+        }
+
+        startLocationWatch() {
+            if (!navigator.geolocation || this.locationWatcher) return;
+
+            let lastSentAt = 0;
+            let lastLat = null;
+            let lastLng = null;
+
+            this.locationWatcher = navigator.geolocation.watchPosition(
+                async (position) => {
+                    if (!this.isActive || this.forceStop) return;
+
+                    const lat = position.coords.latitude;
+                    const lng = position.coords.longitude;
+                    const nowMs = Date.now();
+                    const moved = lastLat === null
+                        || Math.abs(lat - lastLat) > 0.0001
+                        || Math.abs(lng - lastLng) > 0.0001;
+
+                    if (nowMs - lastSentAt < 10000 && !moved) return;
+                    lastSentAt = nowMs;
+                    lastLat = lat;
+                    lastLng = lng;
+
+                    try {
+                        const now = new Date().toISOString();
+                        const { error } = await tarhalDB
+                            .from('driver_locations')
+                            .update({
+                                lat,
+                                lng,
+                                last_seen: now,
+                                updated_at: now
+                            })
+                            .eq('driver_id', this.driverId);
+
+                        if (error) {
+                            console.warn('⚠️ Location watch update failed:', error.message);
+                        }
+                    } catch (error) {
+                        console.warn('⚠️ Location watch error:', error);
+                    }
+                },
+                (error) => console.warn('⚠️ Geolocation watch error:', error),
+                { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 }
+            );
         }
 
         startConnectionWatchdog() {
