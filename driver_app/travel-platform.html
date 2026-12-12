@@ -4000,7 +4000,7 @@ async function sendMessage() {
 
     const isIdentityHidden = !currentChat.show_full_name;
 
-    if (isIdentityHidden && /[0-9\\u0660-\\u0669\\u06F0-\\u06F9]/.test(message)) {
+    if (isIdentityHidden && /[0-9\u0660-\u0669\u06F0-\u06F9]/.test(message)) {
         showNotification('يُمنع إرسال أي أرقام سواء عربية أو إنجليزية في المحادثة طالما كانت الهوية مخفية', 'warning');
         return;
     }
