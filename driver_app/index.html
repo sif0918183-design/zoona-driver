@@ -1308,21 +1308,35 @@ window.trackaRideApi = async function(action, payload = {}) {
     });
 
     let supabaseAdmin = null;
+    let supabaseAdminSessionToken = null;
+
+    function getTrackaDriverSessionToken() {
+        return localStorage.getItem('session_token')
+            || localStorage.getItem('tarhal_session_token')
+            || localStorage.getItem('tarhal_admin_token')
+            || '';
+    }
+
     async function initSupabaseAdmin() {
-        if (supabaseAdmin) return supabaseAdmin;
+        const sessionTokenForClient = getTrackaDriverSessionToken();
+
+        // Rebuild the client if the driver's session token changed.
+        if (supabaseAdmin && supabaseAdminSessionToken === sessionTokenForClient) {
+            return supabaseAdmin;
+        }
+
         let serviceRoleKey = window.SUPABASE_SERVICE_ROLE_KEY;
         if (!serviceRoleKey) {
             try {
-                const sToken = localStorage.getItem('session_token') || localStorage.getItem('tarhal_session_token') || localStorage.getItem('tarhal_admin_token');
                 const sResponse = await fetch('/api/get-service-key', {
                     headers: {
-                        'Authorization': sToken ? `Bearer ${sToken}` : ''
+                        'Authorization': sessionTokenForClient ? `Bearer ${sessionTokenForClient}` : ''
                     }
                 });
                 const sData = await sResponse.json();
                 serviceRoleKey = sData.serviceRoleKey || (sData.data && sData.data.serviceRoleKey);
             } catch (fetchKeyErr) {
-                console.error('❌ خطأ في جلب مفتاح الخدمة:', fetchKeyErr);
+                console.error('❌ خطأ في جلب مفتاح Supabase:', fetchKeyErr);
             }
         }
 
@@ -1334,10 +1348,20 @@ window.trackaRideApi = async function(action, payload = {}) {
                     auth: {
                         autoRefreshToken: false,
                         persistSession: false
+                    },
+                    global: {
+                        headers: {
+                            'x-session-token': sessionTokenForClient
+                        }
                     }
                 }
             );
+            supabaseAdminSessionToken = sessionTokenForClient;
+        } else {
+            supabaseAdmin = null;
+            supabaseAdminSessionToken = null;
         }
+
         return supabaseAdmin;
     }
 
@@ -1615,16 +1639,18 @@ window.trackaRideApi = async function(action, payload = {}) {
         try {
             await initSupabaseAdmin();
             const dbClient = supabaseAdmin || tarhalDB;
-            const { error } = await dbClient
+            const { data: updatedDriver, error } = await dbClient
                 .from('drivers')
                 .update({
                     fcm_token: token,
                     last_fcm_sync: new Date().toISOString()
                 })
-                .eq('id', currentDriver.id);
+                .eq('id', currentDriver.id)
+                .select('id')
+                .maybeSingle();
             
-            if (error) {
-                console.error('[PWA] ❌ Failed to save token to DB:', error.message);
+            if (error || !updatedDriver) {
+                console.error('[PWA] ❌ Failed to save token to DB:', error?.message || 'No driver row was updated (check session token / RLS identity).');
                 return false;
             }
             
@@ -1664,17 +1690,21 @@ window.trackaRideApi = async function(action, payload = {}) {
         try {
             await initSupabaseAdmin();
             const dbClient = supabaseAdmin || tarhalDB;
-            const { error } = await dbClient
+            const { data: updatedDriver, error } = await dbClient
                 .from('drivers')
                 .update({
                     fcm_token: newToken,
                     last_fcm_sync: new Date().toISOString()
                 })
-                .eq('id', currentDriver.id);
+                .eq('id', currentDriver.id)
+                .select('id')
+                .maybeSingle();
             
-            if (!error) {
+            if (!error && updatedDriver) {
                 localStorage.setItem('last_fcm_sync_timestamp', Date.now().toString());
                 console.log('[PWA] ✅ FCM Token updated from native change');
+            } else {
+                console.error('[PWA] ❌ Native token update did not update a driver row:', error?.message || 'No driver row matched the current session.');
             }
         } catch (e) {
             console.error('[PWA] ❌ Error updating token:', e);
