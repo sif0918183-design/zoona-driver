@@ -373,11 +373,6 @@ window.trackaRideApi = async function(action, payload = {}) {
         async function fetchRideDetails() {
             const { ride: data } = await window.trackaRideApi('get_ride', { rideId: currentRideId });
 
-            if (error) {
-                console.error('❌ خطأ في جلب الرحلة:', error);
-                return;
-            }
-
             if (data) {
                 if (!currentDriverId) currentDriverId = data.driver_id;
 
