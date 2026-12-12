@@ -1380,6 +1380,7 @@ window.trackaRideApi = async function(action, payload = {}) {
     let limoFundingClockTimer = null;
     let isDriverOnline = false;
     let foreverOnlineManager = null;
+    let workModeDurationHours = 8;
     let currentFCMToken = null;
 
     // ============================================
@@ -1797,6 +1798,8 @@ window.trackaRideApi = async function(action, payload = {}) {
             return;
         }
         
+        await loadWorkModeDurationHours();
+
         console.log(' Initializing driver systems...');
         
         if (soundManager) {
@@ -3024,6 +3027,25 @@ window.trackaRideApi = async function(action, payload = {}) {
     //  نظام FOREVER ONLINE
     // ============================================
 
+    async function loadWorkModeDurationHours() {
+        try {
+            const { data, error } = await tarhalDB
+                .from('system_settings')
+                .select('value')
+                .eq('key', 'driver_work_mode_duration_hours')
+                .maybeSingle();
+            if (!error && data && data.value != null) {
+                const hours = parseFloat(data.value);
+                if (Number.isFinite(hours) && hours > 0) {
+                    workModeDurationHours = Math.min(hours, 48);
+                }
+            }
+        } catch (e) {
+            console.warn('Could not load driver work mode duration:', e);
+        }
+        return workModeDurationHours;
+    }
+
     class ForeverOnlineManager {
         constructor(driver) {
             this.driver = driver;
@@ -3038,6 +3060,10 @@ window.trackaRideApi = async function(action, payload = {}) {
             this.forceStop = false;
             
             console.log(` Forever Online Manager created for driver: ${this.driverId}`);
+        }
+
+        computeOnlineUntil() {
+            return new Date(Date.now() + workModeDurationHours * 60 * 60 * 1000).toISOString();
         }
 
         async activate(providedPosition = null) {
@@ -3116,6 +3142,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                     lng: lng,
                     car_type: this.driver ? this.driver.car_type : null,
                     last_seen: now,
+                    online_until: this.computeOnlineUntil(),
                     updated_at: now
                 };
 
@@ -3161,6 +3188,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                         is_online: false,
                         is_available: false,
                         last_seen: now,
+                        online_until: null,
                         updated_at: now
                     })
                     .eq('driver_id', this.driverId);
@@ -3183,6 +3211,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                     .from('driver_locations')
                     .update({
                         last_seen: now,
+                        online_until: this.computeOnlineUntil(),
                         updated_at: now
                     })
                     .eq('driver_id', this.driverId);
@@ -3264,6 +3293,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                                 lat,
                                 lng,
                                 last_seen: now,
+                                online_until: this.computeOnlineUntil(),
                                 updated_at: now
                             })
                             .eq('driver_id', this.driverId);
@@ -3426,6 +3456,7 @@ window.trackaRideApi = async function(action, payload = {}) {
 
                 const position = await getCurrentLocationWithTimeout();
 
+                await loadWorkModeDurationHours();
                 foreverOnlineManager = new ForeverOnlineManager(currentDriver);
                 
                 const activated = await foreverOnlineManager.activate(position);
@@ -3543,7 +3574,9 @@ window.trackaRideApi = async function(action, payload = {}) {
                 .from('driver_locations')
                 .update({
                     is_online: false,
+                    is_available: false,
                     last_seen: now,
+                    online_until: null,
                     updated_at: now
                 })
                 .eq('driver_id', currentDriver.id);
@@ -3561,6 +3594,7 @@ window.trackaRideApi = async function(action, payload = {}) {
         
         if (wasOnline && currentDriver && savedDriverId === currentDriver.id) {
             console.log(' Restoring FOREVER ONLINE mode...');
+            await loadWorkModeDurationHours();
             
             const statusIndicator = document.getElementById('driver-status-indicator');
             const statusText = document.getElementById('driver-status-text');

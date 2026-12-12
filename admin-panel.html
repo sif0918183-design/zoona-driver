@@ -2165,6 +2165,12 @@
                                         <small style="color: #64748b; font-size: 11px; display: block; margin-top: 4px;">المفتاح المركزي: <code>service_fee_percentage</code> — تطبق هذه النسبة مباشرة وتلقائياً على جميع الرحلات الفورية الجديدة عند قبولها من قِبل السائق.</small>
                                     </div>
                                     
+                                    <div class="form-group" style="background: rgba(0, 139, 94, 0.04); padding: 12px; border-radius: 8px; border: 1px solid rgba(0, 139, 94, 0.15);">
+                                        <label class="form-label" style="font-weight: 700; color: #005F41;">مدة بقاء السائق متصلًا بعد إغلاق التطبيق (ساعات)</label>
+                                        <input type="number" class="form-control" name="driver_work_mode_duration_hours" id="input-driver-work-mode-duration" value="8" min="1" max="48" step="1" required>
+                                        <small style="color: #64748b; font-size: 11px; display: block; margin-top: 4px;">المفتاح المركزي: <code>driver_work_mode_duration_hours</code> — عند تفعيل وضع العمل يبقى السائق مؤهلًا لاستقبال الطلبات حتى انتهاء هذه المدة حتى لو أغلق التطبيق. القيمة الافتراضية 8 ساعات.</small>
+                                    </div>
+
                                     <div class="form-group">
                                         <label class="form-label">أقصى وقت للانتظار (دقيقة)</label>
                                         <input type="number" class="form-control" name="max_wait_time" value="40" min="10" max="120">
@@ -5345,7 +5351,8 @@
                         'service_fee_percentage',
                         'max_wait_time_minutes',
                         'enable_chat',
-                        'enable_whatsapp'
+                        'enable_whatsapp',
+                        'driver_work_mode_duration_hours'
                     ]);
 
                 // Update form values with safe defaults if settings are unavailable.
@@ -5354,7 +5361,8 @@
                     service_fee_percentage: '5',
                     max_wait_time_minutes: '40',
                     enable_chat: 'true',
-                    enable_whatsapp: 'true'
+                    enable_whatsapp: 'true',
+                    driver_work_mode_duration_hours: '8'
                 };
 
                 const settingsMap = { ...defaultSettings };
@@ -5372,6 +5380,7 @@
                     document.querySelector('[name="max_wait_time"]').value = settingsMap.max_wait_time_minutes;
                     document.querySelector('[name="enable_chat"]').checked = settingsMap.enable_chat !== 'false';
                     document.querySelector('[name="enable_whatsapp"]').checked = settingsMap.enable_whatsapp !== 'false';
+                    document.querySelector('[name="driver_work_mode_duration_hours"]').value = settingsMap.driver_work_mode_duration_hours;
 
                     const badge = document.getElementById('current-instant-commission-badge');
                     if (badge) {
@@ -5396,6 +5405,7 @@
                     document.querySelector('[name="max_wait_time"]').value = 40;
                     document.querySelector('[name="enable_chat"]').checked = true;
                     document.querySelector('[name="enable_whatsapp"]').checked = true;
+                    document.querySelector('[name="driver_work_mode_duration_hours"]').value = 8;
 
                     const badge = document.getElementById('current-instant-commission-badge');
                     if (badge) {
@@ -5421,12 +5431,19 @@
 
             const cleanFeeStr = String(serviceFeeVal);
 
+            const workModeHours = parseFloat(formData.get('driver_work_mode_duration_hours'));
+            if (!Number.isFinite(workModeHours) || workModeHours < 1 || workModeHours > 48) {
+                showNotification('❌ مدة وضع العمل يجب أن تكون بين 1 و 48 ساعة', 'error');
+                return;
+            }
+
             const settingsArray = [
                 { key: 'platform_name', value: formData.get('platform_name') },
                 { key: 'service_fee_percentage', value: cleanFeeStr },
                 { key: 'max_wait_time_minutes', value: formData.get('max_wait_time') },
                 { key: 'enable_chat', value: formData.get('enable_chat') ? 'true' : 'false' },
-                { key: 'enable_whatsapp', value: formData.get('enable_whatsapp') ? 'true' : 'false' }
+                { key: 'enable_whatsapp', value: formData.get('enable_whatsapp') ? 'true' : 'false' },
+                { key: 'driver_work_mode_duration_hours', value: String(workModeHours) }
             ];
             
             try {
