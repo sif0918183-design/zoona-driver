@@ -3517,6 +3517,9 @@ function getCurrentLocationWithTimeout() {
                 lat: position.coords.latitude,
                 lng: position.coords.longitude
             };
+
+            // Load nearby driver car markers after the passenger location is known.
+            drawDriversOnMap();
             
             // تحريك الخريطة للموقع الحالي
             if (googleMap) {
@@ -3583,6 +3586,9 @@ function setStartPointManually(latLng) {
         lat: latLng.lat(),
         lng: latLng.lng()
     };
+
+    // Load nearby driver car markers around the manually selected pickup point.
+    drawDriversOnMap();
     
     // إضافة علامة النقطة A
     if (googleMap) {
@@ -3835,19 +3841,23 @@ async function drawDriversOnMap() {
     }
     mapDriversMarkers = [];
 
-    if (!googleMap) return;
+    if (!googleMap || !userPosition) return;
     try {
-        const { data: locations, error } = await tarhalDB
-            .from('driver_locations')
-            .select('lat, lng, car_type')
-            .eq('is_online', true)
-            .eq('is_available', true);
+        // Return only nearby available driver coordinates; never read the table directly.
+        const { data: locations, error } = await tarhalDB.rpc('get_nearby_driver_map_locations', {
+            p_lat: Number(userPosition.lat),
+            p_lng: Number(userPosition.lng),
+            p_radius_m: 20000,
+            p_limit: 200
+        });
 
-        if (!error && locations && locations.length > 0) {
+        if (error) throw error;
+
+        if (locations && locations.length > 0) {
             locations.forEach(loc => {
-                if (loc.lat && loc.lng) {
+                if (loc.lat != null && loc.lng != null) {
                     const marker = new google.maps.Marker({
-                        position: { lat: parseFloat(loc.lat), lng: parseFloat(loc.lng) },
+                        position: { lat: Number(loc.lat), lng: Number(loc.lng) },
                         map: googleMap,
                         icon: {
                             url: 'https://cdn-icons-png.flaticon.com/512/3202/3202926.png',
@@ -3860,7 +3870,7 @@ async function drawDriversOnMap() {
             });
         }
     } catch (err) {
-        console.error('Error drawing drivers on map:', err);
+        console.error('Error drawing nearby drivers on map:', err);
     }
 }
 
