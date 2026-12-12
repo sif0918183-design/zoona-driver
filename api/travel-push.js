@@ -626,7 +626,14 @@ export default async function handler(req, res) {
                     }
                 );
                 
-                return res.status(200).json({ success: true, ...result });
+                return res.status(200).json({
+                    success: !!result.sent,
+                    sent: !!result.sent,
+                    sentCount: result.sent ? 1 : 0,
+                    failedCount: result.sent ? 0 : 1,
+                    reason: result.sent ? null : (result.errorCode || 'fcm_send_failed'),
+                    errorCode: result.errorCode || null
+                });
             }
 
             // 3.2 الراكب أرسل رسالة:
@@ -666,6 +673,7 @@ export default async function handler(req, res) {
                 let sentCount = 0;
                 let failedCount = 0;
                 let skippedCount = 0;
+                let invalidTokenCount = 0;
 
                 for (const recipientDriverId of recipientDriverIds) {
                     const driver = await getDriverFcm(recipientDriverId);
@@ -690,6 +698,7 @@ export default async function handler(req, res) {
                     } else {
                         failedCount++;
                         if (isInvalidFcmTokenResult(result)) {
+                            invalidTokenCount++;
                             await clearInvalidDriverToken(recipientDriverId, driver.fcm_token);
                         }
                     }
@@ -700,7 +709,12 @@ export default async function handler(req, res) {
                     sentCount,
                     failedCount,
                     skippedCount,
-                    recipientCount: recipientDriverIds.length
+                    invalidTokenCount,
+                    recipientCount: recipientDriverIds.length,
+                    reason: sentCount > 0 ? null :
+                        (invalidTokenCount > 0 ? 'invalid_fcm_token' :
+                        (skippedCount === recipientDriverIds.length ? 'no_valid_driver_token' :
+                        (failedCount > 0 ? 'fcm_send_failed' : 'no_notification_recipient')))
                 });
             }
 
