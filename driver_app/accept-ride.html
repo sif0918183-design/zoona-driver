@@ -343,11 +343,6 @@ window.trackaRideApi = async function(action, payload = {}) {
                 console.log('📤 جلب تفاصيل الرحلة من Supabase:', rideId);
                 const { ride: data } = await window.trackaRideApi('get_ride', { rideId });
 
-                if (error) {
-                    console.error('❌ خطأ في جلب الرحلة:', error);
-                    return;
-                }
-
                 if (data) {
                     console.log('✅ تم جلب بيانات الرحلة:', data);
                     currentRideAmount = data.amount || 0;
