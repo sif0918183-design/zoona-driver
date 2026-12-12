@@ -1130,13 +1130,21 @@
 // ============================================
 // GLOBAL CONFIG
 // ============================================
-const travelToken = localStorage.getItem('session_token');
+const getTrackaSessionToken = () =>
+    localStorage.getItem('session_token') ||
+    localStorage.getItem('tarhal_session_token') ||
+    localStorage.getItem('tarhal_admin_token') || '';
+
+const trackaSessionFetch = (input, init = {}) => {
+    const headers = new Headers(init.headers || {});
+    const token = getTrackaSessionToken();
+    if (token) headers.set('x-session-token', token);
+    else headers.delete('x-session-token');
+    return fetch(input, { ...init, headers });
+};
+
 const travelSupabase = supabase.createClient(window.SB_URL, window.SB_KEY, {
-    global: {
-        headers: {
-            'x-session-token': travelToken || ''
-        }
-    }
+    global: { fetch: trackaSessionFetch }
 });
 
 // State
@@ -1152,6 +1160,7 @@ let availableRides = [];
 let activeTripData = null;
 let activeTripSubscription = null;
 let messageSubscription = null;
+let chatRefreshInterval = null;
 let rideStatusSubscription = null;
 let passengerRefreshInterval = null;
 let driverRefreshInterval = null;
@@ -3866,6 +3875,7 @@ function openChatSimple(chatId, userName, rideId, showFullName = false) {
         window.location.hash = '#chat-' + rideIdForChat;
     }
     loadChatMessages(rideIdForChat);
+    startChatPolling(rideIdForChat);
 }
 
 function startChatWithPassenger(rideId, passengerName) {
@@ -3875,6 +3885,7 @@ function startChatWithPassenger(rideId, passengerName) {
     document.getElementById('chat-modal').classList.remove('hidden');
     updateChatBannerRideDetails(rideId);
     loadChatMessages(rideId);
+    startChatPolling(rideId);
 }
 
 async function loadChatMessages(chatId) {
@@ -3909,6 +3920,23 @@ async function loadChatMessages(chatId) {
     }
 }
 
+function startChatPolling(chatId) {
+    stopChatPolling();
+    chatRefreshInterval = setInterval(() => {
+        const modal = document.getElementById('chat-modal');
+        if (currentChat && currentChat.ride_id === chatId && modal && !modal.classList.contains('hidden')) {
+            loadChatMessages(chatId);
+        }
+    }, 5000);
+}
+
+function stopChatPolling() {
+    if (chatRefreshInterval) {
+        clearInterval(chatRefreshInterval);
+        chatRefreshInterval = null;
+    }
+}
+
 function displayMessages(messages) {
     const container = document.getElementById('chat-messages');
     if (!container) return;
@@ -3940,16 +3968,29 @@ function filterChatMessage(message) {
     return {filtered, hasViolation};
 }
 
-function sendTravelPush(payload) {
-    const sessionToken = localStorage.getItem('session_token') || localStorage.getItem('tarhal_session_token');
-    fetch('/api/travel-push', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Authorization': sessionToken ? `Bearer ${sessionToken}` : ''
-        },
-        body: JSON.stringify(payload)
-    }).catch(() => {});
+async function sendTravelPush(payload) {
+    const sessionToken = getTrackaSessionToken();
+    if (!sessionToken) return { success: false, error: 'جلسة المستخدم غير متاحة' };
+
+    try {
+        const response = await fetch('/api/travel-push', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${sessionToken}`
+            },
+            body: JSON.stringify(payload)
+        });
+        const result = await response.json().catch(() => ({}));
+        return {
+            ...result,
+            success: response.ok && result.success !== false,
+            httpStatus: response.status
+        };
+    } catch (error) {
+        console.error('Travel push request failed:', error);
+        return { success: false, error: error.message || 'تعذر الاتصال بخدمة الإشعارات' };
+    }
 }
 
 async function sendMessage() {
@@ -3959,7 +4000,7 @@ async function sendMessage() {
 
     const isIdentityHidden = !currentChat.show_full_name;
 
-    if (isIdentityHidden && /[0-9\u0660-\u0669\u06F0-\u06F9]/.test(message)) {
+    if (isIdentityHidden && /[0-9\\u0660-\\u0669\\u06F0-\\u06F9]/.test(message)) {
         showNotification('يُمنع إرسال أي أرقام سواء عربية أو إنجليزية في المحادثة طالما كانت الهوية مخفية', 'warning');
         return;
     }
@@ -3976,7 +4017,7 @@ async function sendMessage() {
 
     try {
         const rideIdForChat = currentChat.ride_id || currentChat.id;
-        await travelSupabase.from('ride_chats').insert([{
+        const { error: insertError } = await travelSupabase.from('ride_chats').insert([{
             ride_id: rideIdForChat,
             sender_id: currentUser.id,
             sender_name: currentUser.full_name || (userType === 'passenger' ? 'راكب' : 'سائق'),
@@ -3985,7 +4026,10 @@ async function sendMessage() {
             created_at: new Date().toISOString()
         }]);
 
-        sendTravelPush({
+        // Never display a message as sent unless the database confirms the insert.
+        if (insertError) throw insertError;
+
+        const pushPromise = sendTravelPush({
             type: 'NEW_CHAT_MESSAGE',
             rideId: rideIdForChat,
             senderType: userType,
@@ -4002,13 +4046,24 @@ async function sendMessage() {
         container.scrollTop = container.scrollHeight;
 
         if (userType === 'driver') loadDriverChats(); else loadPassengerChats();
+
+        const pushResult = await pushPromise;
+        if (!pushResult.success || pushResult.sent === false) {
+            if (pushResult.reason === 'no_driver_id' || pushResult.reason === 'no_accepted_drivers') {
+                showNotification('تم حفظ الرسالة. سيصل إشعار للسائق عند قبول أحد السائقين للطلب.', 'info');
+            } else {
+                showNotification('تم حفظ الرسالة، لكن تعذر تأكيد وصول إشعار للطرف الآخر. ستبقى الرسالة محفوظة داخل المحادثة.', 'warning');
+            }
+        }
     } catch(err) {
-        showNotification('خطأ في إرسال الرسالة: ' + err.message, 'error');
+        console.error('Error saving chat message:', err);
+        showNotification('تعذر حفظ الرسالة: ' + err.message, 'error');
     }
 }
 
 function closeChat() {
     document.getElementById('chat-modal').classList.add('hidden');
+    stopChatPolling();
     currentChat = null;
 
     if (window.location.hash) {
