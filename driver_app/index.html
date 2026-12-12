@@ -763,6 +763,19 @@
             direction: ltr;
         }
     </style>
+<script>
+window.trackaRideApi = async function(action, payload = {}) {
+    const token = localStorage.getItem('session_token') || localStorage.getItem('tarhal_session_token') || '';
+    const response = await fetch('/api/rides', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': token ? `Bearer ${token}` : '' },
+        body: JSON.stringify({ action, ...payload })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'تعذر تنفيذ طلب الرحلة');
+    return result;
+};
+</script>
 </head>
 <body>
 
@@ -1717,12 +1730,7 @@
                     return;
                 }
                 
-                const { data: activeRide, error } = await tarhalDB
-                    .from('rides')
-                    .select('id, status')
-                    .eq('driver_id', driverData.id)
-                    .in('status', ['accepted', 'arrived', 'ongoing'])
-                    .maybeSingle();
+                const { ride: activeRide } = await window.trackaRideApi('get_active_ride');
                 
                 if (activeRide) {
                     console.log(' اكتشاف رحلة نشطة!');
@@ -2597,14 +2605,10 @@
             Math.floor(currentDriver.balance || 0);
 
         try {
-            const { data: totalRides, error: totalError } = await tarhalDB
-                .from('rides')
-                .select('id')
-                .eq('driver_id', currentDriver.id)
-                .eq('status', 'completed');
+            const { count: totalRides } = await window.trackaRideApi('get_completed_ride_count');
 
-            if (!totalError && totalRides) {
-                document.getElementById('total-trips').textContent = totalRides.length;
+            if (Number.isFinite(totalRides)) {
+                document.getElementById('total-trips').textContent = totalRides;
             }
 
             await checkDriverUpcomingTravelRide();
