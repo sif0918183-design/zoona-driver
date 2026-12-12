@@ -3890,8 +3890,10 @@ async function sendMessage() {
         if (!pushResult.success || pushResult.sent === false) {
             if (pushResult.reason === 'no_driver_id' || pushResult.reason === 'no_accepted_drivers') {
                 showNotification('تم حفظ الرسالة. سيصل إشعار للسائق عند قبول أحد السائقين للطلب.', 'info');
+            } else if (pushResult.reason === 'invalid_fcm_token' || pushResult.reason === 'no_valid_driver_token' || pushResult.errorCode === 'messaging/registration-token-not-registered') {
+                showNotification('تم حفظ الرسالة، لكن رمز إشعارات جهاز السائق غير صالح أو منتهي. على السائق فتح التطبيق وتسجيل الدخول مجدداً لتحديث الإشعارات.', 'warning');
             } else {
-                showNotification('تم حفظ الرسالة، لكن تعذر تأكيد وصول إشعار للطرف الآخر. ستبقى الرسالة محفوظة داخل المحادثة.', 'warning');
+                showNotification('تم حفظ الرسالة، لكن تعذر تأكيد إرسال الإشعار للطرف الآخر. ستبقى الرسالة محفوظة داخل المحادثة.', 'warning');
             }
         }
     } catch(err) {
