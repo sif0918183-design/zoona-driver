@@ -177,6 +177,19 @@
             z-index: 1000;
         }
     </style>
+<script>
+window.trackaRideApi = async function(action, payload = {}) {
+    const token = localStorage.getItem('session_token') || localStorage.getItem('tarhal_session_token') || '';
+    const response = await fetch('/api/rides', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': token ? `Bearer ${token}` : '' },
+        body: JSON.stringify({ action, ...payload })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'تعذر تنفيذ طلب الرحلة');
+    return result;
+};
+</script>
 </head>
 <body>
 
@@ -328,11 +341,7 @@
                 if (!currentRideId) return;
                 try {
                     const db = supabaseAdmin || tarhalDB;
-                    const { data, error } = await db
-                        .from('rides')
-                        .select('status')
-                        .eq('id', currentRideId)
-                        .single();
+                    const { ride: data } = await window.trackaRideApi('get_ride_status', { rideId: currentRideId });
                     if (data && data.status) {
                         console.log('🔄 استطلاع حالة الرحلة الدوري:', data.status);
                         updateStatusUI(data.status);
@@ -364,11 +373,7 @@
                 // =====================================================
                 
                 // Check if ride is still active in database
-                const { data: rideData, error } = await db
-                    .from('rides')
-                    .select('id, status, passenger_id')
-                    .eq('id', currentRideId)
-                    .single();
+                const { ride: rideData } = await window.trackaRideApi('get_ride', { rideId: currentRideId });
                 
                 if (!rideData || !['accepted', 'arrived', 'ongoing'].includes(rideData.status)) {
                     // Ride is no longer active - redirect to dashboard
@@ -514,31 +519,12 @@
                 console.log('📡 جلب تفاصيل الرحلة:', currentRideId);
                 
                 const db = supabaseAdmin || tarhalDB;
-                const { data: ride, error } = await db
-                    .from('rides')
-                    .select(`
-                        *,
-                        driver:driver_id (
-                            id,
-                            full_name,
-                            phone,
-                            whatsapp_number,
-                            car_model,
-                            car_color,
-                            car_plate
-                        )
-                    `)
-                    .eq('id', currentRideId)
-                    .single();
+                const { ride } = await window.trackaRideApi('get_ride', { rideId: currentRideId });
 
                 if (error) {
                     console.error('❌ خطأ في جلب الرحلة:', error);
                     
-                    const { data: rideOnly, error: error2 } = await db
-                        .from('rides')
-                        .select('*')
-                        .eq('id', currentRideId)
-                        .single();
+                    const { ride: rideOnly } = await window.trackaRideApi('get_ride', { rideId: currentRideId });
                     
                     if (error2) throw error2;
                     
@@ -1158,11 +1144,7 @@
                 const db = supabaseAdmin || tarhalDB;
 
                 // Get ride details
-                const { data: rideData, error: rideError } = await db
-                    .from('rides')
-                    .select('*')
-                    .eq('id', currentRideId)
-                    .single();
+                const { ride: rideData } = await window.trackaRideApi('get_ride', { rideId: currentRideId });
 
                 if (rideError) {
                     console.error('❌ خطأ في جلب الرحلة:', rideError);
