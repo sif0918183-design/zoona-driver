@@ -3423,6 +3423,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                     errorMsg = '❌ يرجى السماح بالوصول للموقع الجغرافي لتتمكن من استقبال الطلبات.';
                 } else if (error.code === 3) {
                     errorMsg = '❌ انتهت مهلة البحث عن الموقع. تأكد من وجودك في مكان مكشوف.';
+                }
 
                 showNotification(errorMsg, 'error');
 
