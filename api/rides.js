@@ -54,6 +54,191 @@ export default async function handler(req, res) {
             return res.status(400).json({ success: false, error: 'Action is required' });
         }
 
+        // --- SECURE CLIENT READ/SEARCH ACTIONS ---
+        if (action === 'get_ride') {
+            const { rideId } = req.body;
+            if (!rideId) return res.status(400).json({ success: false, error: 'rideId is required' });
+            if (!['passenger', 'driver'].includes(session.role)) {
+                return res.status(403).json({ success: false, error: 'غير مصرح بعرض الرحلة' });
+            }
+
+            const rideSelect = session.role === 'driver'
+                ? '*, passenger:passenger_id (id, full_name, phone, phone2)'
+                : '*, driver:driver_id (id, full_name, phone, whatsapp_number, car_model, car_color, car_plate)';
+            const { data: ride, error } = await supabase.from('rides')
+                .select(rideSelect).eq('id', rideId).maybeSingle();
+            if (error) throw error;
+            if (!ride) return res.status(404).json({ success: false, error: 'الرحلة غير موجودة' });
+
+            const participantId = session.role === 'passenger' ? ride.passenger_id : ride.driver_id;
+            if (String(participantId || '') !== String(session.id)) {
+                return res.status(403).json({ success: false, error: 'غير مصرح بعرض رحلة لا تخص حسابك' });
+            }
+            return res.status(200).json({ success: true, ride });
+        }
+
+        if (action === 'get_ride_status') {
+            const { rideId } = req.body;
+            if (!rideId) return res.status(400).json({ success: false, error: 'rideId is required' });
+            if (!['passenger', 'driver'].includes(session.role)) {
+                return res.status(403).json({ success: false, error: 'غير مصرح بعرض حالة الرحلة' });
+            }
+            const { data: ride, error } = await supabase.from('rides')
+                .select('id, passenger_id, driver_id, status, driver_rejected, cancellation_reason')
+                .eq('id', rideId).maybeSingle();
+            if (error) throw error;
+            if (!ride) return res.status(404).json({ success: false, error: 'الرحلة غير موجودة' });
+            const participantId = session.role === 'passenger' ? ride.passenger_id : ride.driver_id;
+            if (String(participantId || '') !== String(session.id)) {
+                return res.status(403).json({ success: false, error: 'غير مصرح بعرض حالة رحلة لا تخص حسابك' });
+            }
+            return res.status(200).json({ success: true, ride });
+        }
+
+        if (action === 'get_active_ride') {
+            if (!['passenger', 'driver'].includes(session.role)) {
+                return res.status(403).json({ success: false, error: 'غير مصرح بعرض الرحلات النشطة' });
+            }
+            const ownerColumn = session.role === 'passenger' ? 'passenger_id' : 'driver_id';
+            const activeStatuses = session.role === 'passenger'
+                ? ['searching', 'awaiting_driver_acceptance', 'accepted', 'arrived', 'ongoing']
+                : ['accepted', 'arrived', 'ongoing'];
+            const { data: ride, error } = await supabase.from('rides')
+                .select('id, status, driver_id, driver_name, vehicle_category, created_at')
+                .eq(ownerColumn, session.id).in('status', activeStatuses)
+                .order('created_at', { ascending: false }).limit(1).maybeSingle();
+            if (error) throw error;
+            return res.status(200).json({ success: true, ride: ride || null });
+        }
+
+        if (action === 'get_completed_ride_count') {
+            if (session.role !== 'driver') {
+                return res.status(403).json({ success: false, error: 'هذه الإحصائية متاحة للسائق فقط' });
+            }
+            const { count, error } = await supabase.from('rides')
+                .select('id', { count: 'exact', head: true })
+                .eq('driver_id', session.id).eq('status', 'completed');
+            if (error) throw error;
+            return res.status(200).json({ success: true, count: count || 0 });
+        }
+
+        // --- SECURE PASSENGER-OWNED SEARCH MUTATIONS ---
+        if (action === 'assign_candidate') {
+            const { rideId, driverId } = req.body;
+            if (!rideId || !driverId) return res.status(400).json({ success: false, error: 'rideId and driverId are required' });
+            if (session.role !== 'passenger') {
+                return res.status(403).json({ success: false, error: 'تعيين سائق متاح للراكب فقط' });
+            }
+
+            const { data: ride, error: rideError } = await supabase.from('rides')
+                .select('id, passenger_id, driver_id, status')
+                .eq('id', rideId).maybeSingle();
+            if (rideError) throw rideError;
+            if (!ride || String(ride.passenger_id) !== String(session.id)) {
+                return res.status(403).json({ success: false, error: 'الرحلة لا تخص حسابك' });
+            }
+            if (ride.status !== 'searching' || ride.driver_id) {
+                return res.status(409).json({ success: false, error: 'لم تعد الرحلة متاحة لتعيين سائق جديد' });
+            }
+
+            const { data: driver, error: driverError } = await supabase.from('drivers')
+                .select('id, full_name, phone, is_active, is_banned, ban_until')
+                .eq('id', driverId).maybeSingle();
+            if (driverError) throw driverError;
+            if (!driver || driver.is_active !== true) {
+                return res.status(409).json({ success: false, error: 'السائق لم يعد متاحاً لاستقبال الرحلات' });
+            }
+            const currentlyBanned = driver.is_banned === true &&
+                (!driver.ban_until || new Date(driver.ban_until).getTime() > Date.now());
+            if (currentlyBanned) {
+                return res.status(409).json({ success: false, error: 'حساب السائق معلق حالياً' });
+            }
+
+            const { data: updatedRide, error: updateError } = await supabase.from('rides')
+                .update({
+                    driver_id: driver.id,
+                    driver_name: driver.full_name,
+                    driver_phone: driver.phone,
+                    status: 'awaiting_driver_acceptance',
+                    notification_sent: true,
+                    driver_rejected: false,
+                    updated_at: new Date().toISOString()
+                })
+                .eq('id', rideId).eq('passenger_id', session.id)
+                .eq('status', 'searching').is('driver_id', null)
+                .select('id, driver_id, status, driver_name, driver_phone')
+                .maybeSingle();
+            if (updateError) throw updateError;
+            if (!updatedRide) return res.status(409).json({ success: false, error: 'تغيرت حالة الرحلة؛ أعد المحاولة' });
+            return res.status(200).json({ success: true, ride: updatedRide });
+        }
+
+        if (action === 'reset_candidate') {
+            const { rideId, driverId } = req.body;
+            if (!rideId) return res.status(400).json({ success: false, error: 'rideId is required' });
+            if (session.role !== 'passenger') {
+                return res.status(403).json({ success: false, error: 'إعادة البحث متاحة للراكب فقط' });
+            }
+            const { data: ride, error: rideError } = await supabase.from('rides')
+                .select('id, passenger_id, driver_id, status')
+                .eq('id', rideId).maybeSingle();
+            if (rideError) throw rideError;
+            if (!ride || String(ride.passenger_id) !== String(session.id)) {
+                return res.status(403).json({ success: false, error: 'الرحلة لا تخص حسابك' });
+            }
+            if (!['searching', 'awaiting_driver_acceptance', 'cancelled_by_driver'].includes(ride.status)) {
+                return res.status(409).json({ success: false, error: 'لا يمكن إعادة تعيين سائق لهذه الرحلة في حالتها الحالية' });
+            }
+            if (ride.driver_id && driverId && String(ride.driver_id) !== String(driverId)) {
+                return res.status(409).json({ success: false, error: 'تغير السائق المعين للرحلة' });
+            }
+            let resetQuery = supabase.from('rides').update({
+                driver_id: null,
+                driver_name: null,
+                driver_phone: null,
+                status: 'searching',
+                driver_rejected: false,
+                updated_at: new Date().toISOString()
+            }).eq('id', rideId).eq('passenger_id', session.id)
+              .in('status', ['searching', 'awaiting_driver_acceptance', 'cancelled_by_driver']);
+            resetQuery = ride.driver_id ? resetQuery.eq('driver_id', ride.driver_id) : resetQuery.is('driver_id', null);
+            const { data: resetRide, error: resetError } = await resetQuery
+                .select('id, status, driver_id').maybeSingle();
+            if (resetError) throw resetError;
+            if (!resetRide) return res.status(409).json({ success: false, error: 'تغيرت حالة الرحلة؛ تعذر إعادة البحث' });
+            return res.status(200).json({ success: true, ride: resetRide });
+        }
+
+        if (action === 'mark_no_drivers') {
+            const { rideId } = req.body;
+            if (!rideId) return res.status(400).json({ success: false, error: 'rideId is required' });
+            if (session.role !== 'passenger') {
+                return res.status(403).json({ success: false, error: 'هذه العملية متاحة للراكب فقط' });
+            }
+            const { data: ride, error: rideError } = await supabase.from('rides')
+                .select('id, passenger_id, status')
+                .eq('id', rideId).maybeSingle();
+            if (rideError) throw rideError;
+            if (!ride || String(ride.passenger_id) !== String(session.id)) {
+                return res.status(403).json({ success: false, error: 'الرحلة لا تخص حسابك' });
+            }
+            if (['accepted', 'arrived', 'ongoing'].includes(ride.status)) {
+                return res.status(200).json({ success: true, updated: false, status: ride.status });
+            }
+            if (!['searching', 'awaiting_driver_acceptance'].includes(ride.status)) {
+                return res.status(409).json({ success: false, error: 'لا يمكن إنهاء البحث في حالة الرحلة الحالية' });
+            }
+            const now = new Date().toISOString();
+            const { data: updatedRide, error: updateError } = await supabase.from('rides')
+                .update({ status: 'no_drivers_found', search_ended_at: now, updated_at: now })
+                .eq('id', rideId).eq('passenger_id', session.id)
+                .in('status', ['searching', 'awaiting_driver_acceptance'])
+                .select('id, status').maybeSingle();
+            if (updateError) throw updateError;
+            if (!updatedRide) return res.status(409).json({ success: false, error: 'تغيرت حالة الرحلة قبل إنهاء البحث' });
+            return res.status(200).json({ success: true, updated: true, ride: updatedRide });
+        }
+
         // --- 1. CREATE RIDE ---
         if (action === 'create') {
             const {
