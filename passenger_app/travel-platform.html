@@ -3253,7 +3253,7 @@ async function driverAcceptsRide(rideId) {
         }
 
         // Check if already selected as driver
-        const {data:rideReq} = await travelSupabase.from('ride_requests').select('driver_id,status').eq('id',rideId).single();
+        const {data:rideReq} = await travelSupabase.from('ride_requests_available').select('driver_id,status').eq('id',rideId).single();
         if (rideReq?.driver_id === currentUser.id) {
             showNotification('تم اختيارك مسبقاً لهذه الرحلة', 'info');
             return;
