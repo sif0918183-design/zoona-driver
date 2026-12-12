@@ -190,6 +190,19 @@
             font-weight: 700;
         }
     </style>
+<script>
+window.trackaRideApi = async function(action, payload = {}) {
+    const token = localStorage.getItem('session_token') || localStorage.getItem('tarhal_session_token') || '';
+    const response = await fetch('/api/rides', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': token ? `Bearer ${token}` : '' },
+        body: JSON.stringify({ action, ...payload })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'تعذر تنفيذ طلب الرحلة');
+    return result;
+};
+</script>
 </head>
 <body>
 
@@ -282,11 +295,7 @@
             
             if (currentRideId) {
                 // Check if ride is still active in database
-                const { data: rideData, error } = await tarhalDB
-                    .from('rides')
-                    .select('id, status, driver_id')
-                    .eq('id', currentRideId)
-                    .single();
+                const { ride: rideData } = await window.trackaRideApi('get_ride', { rideId: currentRideId });
                 
                 if (!rideData || !['accepted', 'arrived', 'ongoing'].includes(rideData.status)) {
                     // Ride is no longer active - redirect to dashboard
@@ -362,19 +371,7 @@
 
         // جلب تفاصيل الرحلة
         async function fetchRideDetails() {
-            const { data, error } = await tarhalDB
-                .from('rides')
-                .select(`
-                    *,
-                    passenger:passenger_id (
-                        id,
-                        full_name,
-                        phone,
-                        phone2
-                    )
-                `)
-                .eq('id', currentRideId)
-                .single();
+            const { ride: data } = await window.trackaRideApi('get_ride', { rideId: currentRideId });
 
             if (error) {
                 console.error('❌ خطأ في جلب الرحلة:', error);
@@ -833,11 +830,7 @@
                 if (!currentRideId) return;
                 if (document.getElementById('cancellation-alert-overlay')) return;
                 try {
-                    const { data } = await tarhalDB
-                        .from('rides')
-                        .select('status, cancellation_reason')
-                        .eq('id', currentRideId)
-                        .single();
+                    const { ride: data } = await window.trackaRideApi('get_ride_status', { rideId: currentRideId });
                     if (!data) return;
                     const newStatus = data.status;
                     const reason = data.cancellation_reason || '';
@@ -1095,11 +1088,7 @@
 
             try {
                 // Get current ride details for amount display
-                const { data: rideData, error: rideError } = await tarhalDB
-                    .from('rides')
-                    .select('amount, driver_id')
-                    .eq('id', currentRideId)
-                    .single();
+                const { ride: rideData } = await window.trackaRideApi('get_ride', { rideId: currentRideId });
 
                 if (rideError) throw rideError;
 
