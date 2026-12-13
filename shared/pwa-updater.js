@@ -6,7 +6,7 @@
 
     const APP = window.TRACKA_PWA_APP || (location.pathname.indexOf('/driver_app/') !== -1 ? 'driver' : 'passenger');
     const STORAGE_KEY = 'tracka_pwa_version_' + APP;
-    const VERSION_URL = '/api/version';
+    const VERSION_URL = '/api/turnstile-config';
     const CHECK_INTERVAL = 5 * 60 * 1000;
 
     let latestVersion = null;
