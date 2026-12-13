@@ -1,3 +1,4 @@
+// Lightweight deployment marker used by the PWA update banner.
 export default function handler(req, res) {
     res.setHeader('Cache-Control', 'no-store, max-age=0, must-revalidate');
     res.setHeader('Access-Control-Allow-Origin', '*');
