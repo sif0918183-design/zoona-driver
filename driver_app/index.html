@@ -3136,14 +3136,6 @@ window.trackaRideApi = async function(action, payload = {}) {
 
                 const now = new Date().toISOString();
                 
-                const { data, error: selectError } = await tarhalDB
-                    .from('driver_locations')
-                    .select('driver_id')
-                    .eq('driver_id', this.driverId)
-                    .maybeSingle();
-
-                if (selectError) throw selectError;
-
                 const locationData = {
                     is_online: true,
                     is_available: true,
@@ -3155,29 +3147,15 @@ window.trackaRideApi = async function(action, payload = {}) {
                     updated_at: now
                 };
 
-                if (data) {
-                    const { data: updatedLocation, error: updateError } = await tarhalDB
-                        .from('driver_locations')
-                        .update(locationData)
-                        .eq('driver_id', this.driverId)
-                        .select('driver_id')
-                        .maybeSingle();
+                const { error: upsertError } = await tarhalDB
+                    .from('driver_locations')
+                    .upsert({
+                        driver_id: this.driverId,
+                        ...locationData
+                    }, { onConflict: 'driver_id' });
 
-                    if (updateError) throw updateError;
-                    if (!updatedLocation) {
-                        throw new Error('لم يُحدّث سجل موقع السائق؛ تحقق من صلاحية الجلسة وسياسة RLS.');
-                    }
-                } else {
-                    const { error: insertError } = await tarhalDB
-                        .from('driver_locations')
-                        .insert({
-                            driver_id: this.driverId,
-                            ...locationData
-                        });
+                if (upsertError) throw upsertError;
 
-                    if (insertError) throw insertError;
-                }
-                
                 console.log('✅ Driver location record ensured');
                 return true;
                 
