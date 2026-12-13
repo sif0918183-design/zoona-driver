@@ -1,5 +1,6 @@
 export default function handler(req, res) {
     // Enable CORS
+    res.setHeader('Cache-Control', 'no-store, max-age=0, must-revalidate');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
