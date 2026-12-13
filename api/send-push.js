@@ -95,6 +95,34 @@ export default async function handler(req, res) {
             return res.status(404).json({ error: 'Token missing' });
         }
 
+        // لا يصل إشعار الرحلة الداخلية إلا لسائق مفعّل وضع العمل، متصل، متاح، وضمن المدة.
+        const { data: location, error: locationError } = await tarhalDB
+            .from('driver_locations')
+            .select('is_online, is_available, last_seen, online_until, car_type')
+            .eq('driver_id', driverId)
+            .maybeSingle();
+
+        if (locationError) {
+            console.error('Driver location lookup failed:', locationError);
+        }
+
+        const nowMs = Date.now();
+        const lastSeenMs = location?.last_seen ? new Date(location.last_seen).getTime() : 0;
+        const onlineUntilMs = location?.online_until ? new Date(location.online_until).getTime() : 0;
+        const hasFreshHeartbeat = lastSeenMs >= nowMs - 2 * 60 * 1000;
+        const withinWorkModeWindow = hasFreshHeartbeat || onlineUntilMs > nowMs;
+        const workModeActive = Boolean(location?.is_online) && Boolean(location?.is_available) && withinWorkModeWindow;
+        const categoryMatches = !vehicleType || !location?.car_type ||
+            String(location.car_type).toLowerCase() === String(vehicleType).toLowerCase();
+
+        if (!workModeActive || !categoryMatches) {
+            console.log(` Driver ${driverId} is not eligible for an internal ride (online=${location?.is_online}, available=${location?.is_available}, fresh=${withinWorkModeWindow}, category=${location?.car_type}/${vehicleType}).`);
+            return res.status(200).json({
+                success: false,
+                error: 'السائق غير متصل بوضع العمل أو غير متاح لاستقبال الطلبات حالياً.'
+            });
+        }
+
         // ✅ بناء الرسالة المحسّنة
         const message = {
             token: driver.fcm_token,

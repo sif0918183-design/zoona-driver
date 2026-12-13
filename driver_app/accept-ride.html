@@ -288,6 +288,10 @@ window.trackaRideApi = async function(action, payload = {}) {
         // ============================================
         window.handleRideRequest = function(data) {
             console.log('📱 استلام بيانات من Flutter:', data);
+            if (localStorage.getItem('driver_forever_online') !== 'true') {
+                console.log('Ignoring ride request: work mode is off');
+                return;
+            }
             if (data) {
                 currentRideId = data.ride_id || data.rideId;
                 updateUI(data);
@@ -306,6 +310,12 @@ window.trackaRideApi = async function(action, payload = {}) {
         // ============================================
         document.addEventListener('DOMContentLoaded', function() {
             console.log('📄 DOM loaded - accept-ride.html');
+
+            if (localStorage.getItem('driver_forever_online') !== 'true') {
+                showToast('⚠️ وضع العمل غير مفعل. فعّل وضع العمل أولاً لاستقبال الطلبات.', 'error');
+                setTimeout(() => { window.location.href = 'index.html'; }, 1500);
+                return;
+            }
             
             const urlParams = new URLSearchParams(window.location.search);
             currentRideId = urlParams.get('id') || urlParams.get('rideId') || urlParams.get('ride_id');

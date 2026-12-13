@@ -1,11 +1,12 @@
-// sw-driver.js - Optimized Service Worker for Driver App (v5)
-const CACHE_NAME = 'tarhal-driver-v5';
+// sw-driver.js - Optimized Service Worker for Driver App (v6)
+const CACHE_NAME = 'tarhal-driver-v6';
 const ASSETS = [
     './',
     './index.html',
     './manifest.json',
     '../shared/supabase-config.js',
-    '../shared/notification-utils.js'
+    '../shared/notification-utils.js',
+    '../shared/pwa-updater.js'
 ];
 
 // Domains to NEVER cache
@@ -64,6 +65,9 @@ self.addEventListener('fetch', (event) => {
     if (event.request.method !== 'GET') return;
 
     const url = new URL(event.request.url);
+
+    // Never cache API responses (including the PWA version check).
+    if (url.pathname.startsWith('/api/')) return;
 
     // 1. Skip caching for excluded domains (Maps, Supabase, etc.)
     if (EXCLUDED_DOMAINS.some(domain => url.hostname.includes(domain)) ||

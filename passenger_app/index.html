@@ -4568,6 +4568,7 @@ async function runSequentialSearch(rideId, requestId, basePrice, totalPrice, dis
                 timestamp: new Date().toISOString()
             };
 
+            let pushResult = null;
             try {
                 const sessionToken = localStorage.getItem('session_token') || localStorage.getItem('tarhal_session_token');
                 const pushResponse = await fetch('/api/send-push', {
@@ -4579,10 +4580,23 @@ async function runSequentialSearch(rideId, requestId, basePrice, totalPrice, dis
                     },
                     body: JSON.stringify(pushPayload)
                 });
-                const pushResult = await pushResponse.json();
+                pushResult = await pushResponse.json();
                 console.log('Push notification response:', pushResult);
             } catch (err) {
                 console.error('Error sending push:', err);
+            }
+
+            if (!pushResult || pushResult.success === false) {
+                console.warn('[SequentialSearch] Push blocked, trying next driver:', pushResult?.error);
+                triedDriverIds.add(selectedDriver.driver_id);
+                driverCounter++;
+                try {
+                    await window.trackaRideApi('reset_candidate', { rideId, driverId: selectedDriver.driver_id });
+                } catch (e) {
+                    console.error('Error resetting ride status after blocked push:', e);
+                }
+                showNotification('السائق غير متاح حالياً، جاري البحث عن سائق آخر...', 'warning');
+                continue;
             }
 
             // Update loading overlay with driver info and countdown
@@ -5458,5 +5472,8 @@ document.getElementById('complaints-modal').addEventListener('click', function(e
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',refreshLimoContract);else refreshLimoContract();
   setInterval(refreshLimoContract,30000);
 })();
-</script></body>
+</script>
+<script>window.TRACKA_PWA_APP = 'passenger';</script>
+<script src="../shared/pwa-updater.js" defer></script>
+</body>
 </html>

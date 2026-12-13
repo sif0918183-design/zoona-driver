@@ -1,11 +1,12 @@
-// sw-passenger.js - Optimized Service Worker for Passenger App (v3)
-const CACHE_NAME = 'tarhal-passenger-v3';
+// sw-passenger.js - Optimized Service Worker for Passenger App (v4)
+const CACHE_NAME = 'tarhal-passenger-v4';
 const ASSETS = [
     './',
     './index.html',
     './manifest.json',
     '../shared/supabase-config.js',
-    '../shared/notification-utils.js'
+    '../shared/notification-utils.js',
+    '../shared/pwa-updater.js'
 ];
 
 // Domains to NEVER cache
@@ -65,6 +66,9 @@ self.addEventListener('fetch', (event) => {
     if (event.request.method !== 'GET') return;
 
     const url = new URL(event.request.url);
+
+    // Never cache API responses (including the PWA version check).
+    if (url.pathname.startsWith('/api/')) return;
 
     // 1. Skip caching for excluded domains (Maps, Supabase, etc.)
     // Also skip any large images or media from external sources

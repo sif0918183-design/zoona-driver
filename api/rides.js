@@ -372,6 +372,33 @@ export default async function handler(req, res) {
                 return res.status(403).json({ success: false, error: 'حساب السائق غير مفعل' });
             }
 
+            // لا يمكن قبول رحلة داخلية إلا في وضع العمل (متصل + متاح + ضمن المدة).
+            const { data: acceptLocation } = await supabase
+                .from('driver_locations')
+                .select('is_online, is_available, last_seen, online_until, car_type')
+                .eq('driver_id', driverId)
+                .maybeSingle();
+
+            const acceptNow = Date.now();
+            const acceptLastSeen = acceptLocation?.last_seen ? new Date(acceptLocation.last_seen).getTime() : 0;
+            const acceptOnlineUntil = acceptLocation?.online_until ? new Date(acceptLocation.online_until).getTime() : 0;
+            const acceptFresh = acceptLastSeen >= acceptNow - 2 * 60 * 1000 || acceptOnlineUntil > acceptNow;
+
+            if (!acceptLocation || !acceptLocation.is_online || !acceptLocation.is_available || !acceptFresh) {
+                return res.status(403).json({ success: false, error: 'وضع العمل غير مفعل أو الحالة غير متصلة. فعّل وضع العمل وتحويل الحالة إلى «متصل» أولاً.' });
+            }
+
+            const { data: acceptRide } = await supabase
+                .from('rides')
+                .select('vehicle_category')
+                .eq('id', rideId)
+                .maybeSingle();
+
+            if (acceptRide?.vehicle_category && acceptLocation.car_type &&
+                String(acceptLocation.car_type).toLowerCase() !== String(acceptRide.vehicle_category).toLowerCase()) {
+                return res.status(403).json({ success: false, error: 'فئة المركبة لا تطابق فئة الرحلة المطلوبة.' });
+            }
+
             // Check 3-Hour Driver Travel Lockout
             const serverTime = new Date();
             const { data: driverTravelTrips } = await supabase

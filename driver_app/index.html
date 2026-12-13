@@ -1017,6 +1017,10 @@ window.trackaRideApi = async function(action, payload = {}) {
                     <i class="ph-bold ph-power"></i>
                     تفعيل وضع العمل
                 </button>
+
+                <div id="work-mode-hint" style="font-size:0.72rem; color:#64748b; text-align:center; margin-top:8px; line-height:1.5; padding:0 8px;">
+                    لتلقي طلبات الرحلات الداخلية، يجب تفعيل وضع العمل وتحويل الحالة إلى «متصل».
+                </div>
             </div>
 
             <div class="driver-stats">
@@ -2715,6 +2719,11 @@ window.trackaRideApi = async function(action, payload = {}) {
         console.log(' Incoming ride request:', data);
         if (!data) return;
 
+        if (!isDriverOnline || (foreverOnlineManager && foreverOnlineManager.forceStop)) {
+            console.warn('Ignoring ride request: work mode is not active');
+            return;
+        }
+
         const rideId = data.ride_id || data.id;
         if (!rideId) return;
 
@@ -3414,6 +3423,15 @@ window.trackaRideApi = async function(action, payload = {}) {
 
     let driverOnlineSince = null;
 
+    function updateWorkModeHint(isOnline) {
+        const hint = document.getElementById('work-mode-hint');
+        if (!hint) return;
+        hint.textContent = isOnline
+            ? 'أنت متصل الآن — ستستقبل طلبات الرحلات الداخلية حسب النطاق والفئة ومدة وضع العمل.'
+            : 'لتلقي طلبات الرحلات الداخلية، يجب تفعيل وضع العمل وتحويل الحالة إلى «متصل».';
+        hint.style.color = isOnline ? '#047857' : '#64748b';
+    }
+
     async function toggleDriverStatus() {
         if (!currentDriver) {
             showNotification('❌ يجب تسجيل الدخول أولاً', 'error');
@@ -3478,6 +3496,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                 
                 isDriverOnline = true;
                 driverOnlineSince = new Date().toISOString();
+                updateWorkModeHint(true);
                 
                 localStorage.setItem('driver_forever_online', 'true');
                 localStorage.setItem('driver_online_since', driverOnlineSince);
@@ -3510,6 +3529,7 @@ window.trackaRideApi = async function(action, payload = {}) {
 
                 isDriverOnline = false;
                 foreverOnlineManager = null;
+                updateWorkModeHint(false);
                 toggleBtn.innerHTML = '<i class="ph-bold ph-power"></i> تفعيل وضع العمل';
                 toggleBtn.classList.remove('btn-danger');
                 toggleBtn.classList.add('btn-driver');
@@ -3547,6 +3567,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                 toggleBtn.style.boxShadow = '';
                 
                 isDriverOnline = false;
+                updateWorkModeHint(false);
                 
                 localStorage.removeItem('driver_forever_online');
                 localStorage.removeItem('driver_online_since');
@@ -3615,6 +3636,7 @@ window.trackaRideApi = async function(action, payload = {}) {
             toggleBtn.style.boxShadow = '0 6px 20px rgba(239, 68, 68, 0.3)';
             
             isDriverOnline = true;
+            updateWorkModeHint(true);
             driverOnlineSince = onlineSince || new Date().toISOString();
             
             foreverOnlineManager = new ForeverOnlineManager(currentDriver);
@@ -3644,6 +3666,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                     toggleBtnOff.style.boxShadow = '';
                     
                     isDriverOnline = false;
+                    updateWorkModeHint(false);
                 }
             }, 1000);
         }
@@ -3713,6 +3736,7 @@ window.trackaRideApi = async function(action, payload = {}) {
 
                     if (isDriverOnline) {
                         isDriverOnline = false;
+                        updateWorkModeHint(false);
                         if (foreverOnlineManager) {
                             await foreverOnlineManager.deactivate();
                             foreverOnlineManager = null;
@@ -4052,8 +4076,9 @@ window.trackaRideApi = async function(action, payload = {}) {
         
         let swRefreshing = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
-            if (swRefreshing || localStorage.getItem('active_ride_id')) return;
+            if (swRefreshing || window.__trackaPwaUpdating || localStorage.getItem('active_ride_id')) return;
             swRefreshing = true;
+            try { sessionStorage.setItem('tracka_sw_updated', '1'); } catch (e) {}
             window.location.reload();
         });
 
@@ -4125,5 +4150,8 @@ window.trackaRideApi = async function(action, payload = {}) {
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',refreshLimoContract);else refreshLimoContract();
   setInterval(refreshLimoContract,30000);
 })();
-</script></body>
+</script>
+<script>window.TRACKA_PWA_APP = 'driver';</script>
+<script src="../shared/pwa-updater.js" defer></script>
+</body>
 </html>
