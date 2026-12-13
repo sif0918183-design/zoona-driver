@@ -133,6 +133,104 @@ export default async function handler(req, res) {
             return res.status(200).json({ success: true, count: count || 0 });
         }
 
+        // --- PERSISTENT DRIVER WORK MODE ---
+        if (action === 'driver_work_mode') {
+            if (session.role !== 'driver') {
+                return res.status(403).json({ success: false, error: 'هذه العملية متاحة للسائق فقط' });
+            }
+
+            const enabled = req.body.enabled === true;
+            const { data: driver, error: driverError } = await supabase
+                .from('drivers')
+                .select('id, is_active, is_approved, is_banned, ban_until')
+                .eq('id', session.id)
+                .maybeSingle();
+            if (driverError) throw driverError;
+            if (!driver) return res.status(404).json({ success: false, error: 'السائق غير موجود' });
+            if (!driver.is_active) return res.status(403).json({ success: false, error: 'حساب السائق غير مفعل' });
+            if (driver.is_approved === false) return res.status(403).json({ success: false, error: 'حساب السائق غير معتمد' });
+
+            const isBanned = driver.is_banned && driver.ban_until && new Date(driver.ban_until) > new Date();
+            if (enabled && isBanned) {
+                return res.status(403).json({ success: false, error: 'حساب السائق معلق ومحظور حالياً' });
+            }
+
+            if (enabled && await hasActiveLimousineContract(session.id, 'driver')) {
+                return res.status(403).json({ success: false, error: 'لا يمكنك تفعيل وضع العمل أثناء سريان عقد الليموزين' });
+            }
+
+            const now = new Date().toISOString();
+            const { error: updateError } = await supabase.from('drivers')
+                .update({ work_mode: enabled, work_mode_updated_at: now })
+                .eq('id', session.id);
+            if (updateError) throw updateError;
+
+            const { data: activeRide, error: activeRideError } = await supabase
+                .rpc('driver_has_active_internal_ride', { p_driver_id: session.id });
+            if (activeRideError) throw activeRideError;
+
+            // Keep the legacy location flags in sync for limousine/old clients.
+            await supabase.from('driver_locations')
+                .update({
+                    is_online: enabled,
+                    is_available: enabled && !activeRide,
+                    online_until: null,
+                    last_seen: now,
+                    updated_at: now
+                })
+                .eq('driver_id', session.id);
+
+            return res.status(200).json({ success: true, work_mode: enabled });
+        }
+
+        if (action === 'driver_active_ride') {
+            if (session.role !== 'driver') {
+                return res.status(403).json({ success: false, error: 'هذه العملية متاحة للسائق فقط' });
+            }
+            const { data, error } = await supabase
+                .rpc('driver_has_active_internal_ride', { p_driver_id: session.id });
+            if (error) throw error;
+            return res.status(200).json({ success: true, active_ride: data === true });
+        }
+
+        if (action === 'driver_location_update') {
+            if (session.role !== 'driver') {
+                return res.status(403).json({ success: false, error: 'هذه العملية متاحة للسائق فقط' });
+            }
+            const lat = Number(req.body.lat);
+            const lng = Number(req.body.lng);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+                return res.status(400).json({ success: false, error: 'إحداثيات الموقع غير صالحة' });
+            }
+            const now = new Date().toISOString();
+            const { data: existing, error: existingError } = await supabase
+                .from('driver_locations')
+                .select('driver_id')
+                .eq('driver_id', session.id)
+                .maybeSingle();
+            if (existingError) throw existingError;
+
+            if (existing) {
+                const { error } = await supabase.from('driver_locations')
+                    .update({ lat, lng, last_seen: now, updated_at: now })
+                    .eq('driver_id', session.id);
+                if (error) throw error;
+            } else {
+                const { error } = await supabase.from('driver_locations')
+                    .insert({
+                        driver_id: session.id,
+                        lat,
+                        lng,
+                        last_seen: now,
+                        updated_at: now,
+                        is_online: false,
+                        is_available: false
+                    });
+                if (error) throw error;
+            }
+            return res.status(200).json({ success: true });
+        }
+
         // --- DRIVER WORK-MODE LOCATION (SERVICE-ROLE FALLBACK) ---
         // The driver app writes driver_locations directly when RLS permits it.
         // These actions are the reliable fallback when a policy blocks that write.
@@ -154,6 +252,9 @@ export default async function handler(req, res) {
                     })
                     .eq('driver_id', session.id);
                 if (error) throw error;
+                await supabase.from('drivers')
+                    .update({ work_mode: false, work_mode_updated_at: now })
+                    .eq('id', session.id);
                 return res.status(200).json({ success: true });
             }
 
@@ -176,6 +277,9 @@ export default async function handler(req, res) {
 
             if (action === 'driver_location_online' && !hasPosition) {
                 return res.status(400).json({ success: false, error: 'إحداثيات الموقع مطلوبة لتفعيل وضع العمل' });
+            }
+            if (action === 'driver_location_online' && await hasActiveLimousineContract(session.id, 'driver')) {
+                return res.status(403).json({ success: false, error: 'لا يمكنك تفعيل وضع العمل أثناء سريان عقد الليموزين' });
             }
 
             const hours = await getWorkModeDurationHours();
@@ -211,6 +315,12 @@ export default async function handler(req, res) {
                     const { error: insertError } = await supabase.from('driver_locations').insert(payload);
                     if (insertError) throw insertError;
                 }
+            }
+
+            if (action === 'driver_location_online') {
+                await supabase.from('drivers')
+                    .update({ work_mode: true, work_mode_updated_at: now })
+                    .eq('id', session.id);
             }
 
             return res.status(200).json({ success: true, online_until: onlineUntil, car_type: carType });
@@ -455,31 +565,43 @@ export default async function handler(req, res) {
                 return res.status(403).json({ success: false, error: 'لديك عقد ليموزين سارٍ. لا يمكنك قبول رحلات داخلية خلال مدة العقد.' });
             }
 
-            // Check if driver is active
+            // Check if driver is active, approved, and has persistent work mode enabled.
             const { data: driver } = await supabase
                 .from('drivers')
-                .select('is_active, balance')
+                .select('is_active, is_approved, is_banned, ban_until, balance, work_mode')
                 .eq('id', driverId)
                 .single();
 
             if (!driver || !driver.is_active) {
                 return res.status(403).json({ success: false, error: 'حساب السائق غير مفعل' });
             }
+            if (driver.is_approved === false) {
+                return res.status(403).json({ success: false, error: 'حساب السائق غير معتمد' });
+            }
+            const acceptBanned = driver.is_banned && driver.ban_until && new Date(driver.ban_until) > new Date();
+            if (acceptBanned) {
+                return res.status(403).json({ success: false, error: 'حساب السائق معلق حالياً' });
+            }
+            if (driver.work_mode !== true) {
+                return res.status(403).json({ success: false, error: 'وضع العمل غير مفعل. فعّل وضع العمل أولاً.' });
+            }
 
-            // لا يمكن قبول رحلة داخلية إلا في وضع العمل (متصل + متاح + ضمن المدة).
+            const { data: acceptActiveRide, error: acceptActiveRideError } = await supabase
+                .rpc('driver_has_active_internal_ride', { p_driver_id: driverId });
+            if (acceptActiveRideError) throw acceptActiveRideError;
+            if (acceptActiveRide === true) {
+                return res.status(403).json({ success: false, error: 'لديك رحلة داخلية سارية. لا يمكنك قبول رحلة أخرى حتى إنهاء الحالية.' });
+            }
+
             const { data: acceptLocation } = await supabase
                 .from('driver_locations')
-                .select('is_online, is_available, last_seen, online_until, car_type')
+                .select('last_seen, car_type')
                 .eq('driver_id', driverId)
                 .maybeSingle();
 
-            const acceptNow = Date.now();
             const acceptLastSeen = acceptLocation?.last_seen ? new Date(acceptLocation.last_seen).getTime() : 0;
-            const acceptOnlineUntil = acceptLocation?.online_until ? new Date(acceptLocation.online_until).getTime() : 0;
-            const acceptFresh = acceptLastSeen >= acceptNow - 2 * 60 * 1000 || acceptOnlineUntil > acceptNow;
-
-            if (!acceptLocation || !acceptLocation.is_online || !acceptLocation.is_available || !acceptFresh) {
-                return res.status(403).json({ success: false, error: 'وضع العمل غير مفعل أو الحالة غير متصلة. فعّل وضع العمل وتحويل الحالة إلى «متصل» أولاً.' });
+            if (!acceptLocation || acceptLastSeen < Date.now() - 30 * 60 * 1000) {
+                return res.status(403).json({ success: false, error: 'موقعك غير محدّث. افتح التطبيق وحدّث الموقع ثم حاول مرة أخرى.' });
             }
 
             const { data: acceptRide } = await supabase
