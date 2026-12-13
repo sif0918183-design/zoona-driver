@@ -185,11 +185,13 @@ export default async function handler(req, res) {
             const payload = {
                 driver_id: session.id,
                 is_online: true,
-                is_available: true,
                 last_seen: now,
                 online_until: onlineUntil,
                 updated_at: now
             };
+            if (action === 'driver_location_online') {
+                payload.is_available = true;
+            }
             if (hasPosition) {
                 payload.lat = lat;
                 payload.lng = lng;
