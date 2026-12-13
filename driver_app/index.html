@@ -2416,6 +2416,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                 localStorage.setItem('session_token', resData.token);
                 localStorage.setItem('user_data', JSON.stringify(driver));
                 localStorage.setItem('user_type', 'driver');
+                FlutterBridge.callHandler('driverSessionToken', { token: resData.token });
             }
 
             // إعلام Flutter بتسجيل الدخول
@@ -2997,6 +2998,7 @@ window.trackaRideApi = async function(action, payload = {}) {
             try {
                 currentDriver = JSON.parse(savedDriver);
                 localStorage.setItem('driver_id', currentDriver.id);
+                FlutterBridge.callHandler('driverSessionToken', { token: getTrackaDriverSessionToken() });
                 showScreen('driver-dashboard-screen');
                 updateDriverDashboard();
                 initDriverSystems();
@@ -3099,6 +3101,29 @@ window.trackaRideApi = async function(action, payload = {}) {
             return new Date(Date.now() + workModeDurationHours * 60 * 60 * 1000).toISOString();
         }
 
+        async setWorkMode(enabled) {
+            const token = getTrackaDriverSessionToken();
+            const response = await fetch('/api/rides', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': token ? `Bearer ${token}` : ''
+                },
+                body: JSON.stringify({ action: 'driver_work_mode', enabled })
+            });
+            let data = {};
+            try {
+                data = await response.json();
+            } catch (e) {
+                data = {};
+            }
+            if (!response.ok || data.success === false) {
+                throw new Error(data.error || 'فشل تحديث وضع العمل');
+            }
+            FlutterBridge.callHandler('driverWorkMode', { enabled: enabled === true });
+            return data;
+        }
+
         async activate(providedPosition = null) {
             if (this.isActive || this.forceStop) {
                 console.log('✅ Already active or force stopped');
@@ -3111,6 +3136,7 @@ window.trackaRideApi = async function(action, payload = {}) {
 
             try {
                 await this.ensureDriverLocationRecord(providedPosition);
+                await this.setWorkMode(true);
                 this.lastUpdateTime = new Date().toISOString();
                 this.startHeartbeat();
                 this.startLocationWatch();
@@ -3144,6 +3170,12 @@ window.trackaRideApi = async function(action, payload = {}) {
             this.stopAllIntervals();
 
             try {
+                await this.setWorkMode(false);
+            } catch (error) {
+                console.warn('⚠️ Could not set work mode false:', error.message || error);
+            }
+
+            try {
                 await this.forceOfflineStatus();
             } catch (error) {
                 console.warn('⚠️ Could not set offline status in DB');
@@ -3170,7 +3202,6 @@ window.trackaRideApi = async function(action, payload = {}) {
                     lng: lng,
                     car_type: this.driver ? this.driver.car_type : null,
                     last_seen: now,
-                    online_until: this.computeOnlineUntil(),
                     updated_at: now
                 };
 
@@ -3255,7 +3286,6 @@ window.trackaRideApi = async function(action, payload = {}) {
                     .from('driver_locations')
                     .update({
                         last_seen: now,
-                        online_until: this.computeOnlineUntil(),
                         updated_at: now
                     })
                     .eq('driver_id', this.driverId)
@@ -3351,7 +3381,6 @@ window.trackaRideApi = async function(action, payload = {}) {
                                 lat,
                                 lng,
                                 last_seen: now,
-                                online_until: this.computeOnlineUntil(),
                                 updated_at: now
                             })
                             .eq('driver_id', this.driverId);
@@ -3663,11 +3692,28 @@ window.trackaRideApi = async function(action, payload = {}) {
     }
 
     async function restoreDriverStatus() {
-        const wasOnline = localStorage.getItem('driver_forever_online') === 'true';
+        FlutterBridge.callHandler('driverSessionToken', { token: getTrackaDriverSessionToken() });
+
+        let workMode = null;
+        try {
+            const { data, error } = await tarhalDB
+                .from('drivers')
+                .select('work_mode')
+                .eq('id', currentDriver.id)
+                .maybeSingle();
+            if (error) throw error;
+            workMode = data?.work_mode === true;
+        } catch (e) {
+            console.warn('Could not load persistent work mode:', e.message || e);
+        }
+
+        const wasOnline = workMode === null
+            ? localStorage.getItem('driver_forever_online') === 'true'
+            : workMode;
         const savedDriverId = localStorage.getItem('driver_online_id');
         const onlineSince = localStorage.getItem('driver_online_since');
         
-        if (wasOnline && currentDriver && savedDriverId === currentDriver.id) {
+        if (wasOnline && currentDriver && (workMode === true || savedDriverId === currentDriver.id)) {
             console.log(' Restoring FOREVER ONLINE mode...');
             await loadWorkModeDurationHours();
             
@@ -3690,6 +3736,10 @@ window.trackaRideApi = async function(action, payload = {}) {
             isDriverOnline = true;
             updateWorkModeHint(true);
             driverOnlineSince = onlineSince || new Date().toISOString();
+            localStorage.setItem('driver_forever_online', 'true');
+            localStorage.setItem('driver_online_since', driverOnlineSince);
+            localStorage.setItem('driver_online_id', currentDriver.id);
+            FlutterBridge.callHandler('driverWorkMode', { enabled: true });
             
             foreverOnlineManager = new ForeverOnlineManager(currentDriver);
             setTimeout(async () => {
@@ -3721,6 +3771,11 @@ window.trackaRideApi = async function(action, payload = {}) {
                     updateWorkModeHint(false);
                 }
             }, 1000);
+        } else {
+            localStorage.removeItem('driver_forever_online');
+            localStorage.removeItem('driver_online_since');
+            localStorage.removeItem('driver_online_id');
+            FlutterBridge.callHandler('driverWorkMode', { enabled: false });
         }
     }
 

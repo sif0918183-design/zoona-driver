@@ -74,10 +74,10 @@ export default async function handler(req, res) {
         const vehicleType = ride.vehicle_category || '';
         const amount = ride.amount || '0';
 
-        // جلب توكن وحالة حظر السائق
+        // جلب توكن وحالة حظر السائق ووضع العمل
         const { data: driver, error: dbError } = await tarhalDB
             .from('drivers')
-            .select('fcm_token, is_banned, ban_until')
+            .select('fcm_token, is_active, is_approved, is_banned, ban_until, work_mode, car_type, vehicle_type')
             .eq('id', driverId)
             .single();
 
@@ -95,10 +95,22 @@ export default async function handler(req, res) {
             return res.status(404).json({ error: 'Token missing' });
         }
 
-        // لا يصل إشعار الرحلة الداخلية إلا لسائق مفعّل وضع العمل، متصل، متاح، وضمن المدة.
+        const { data: activeRide, error: activeRideError } = await tarhalDB
+            .rpc('driver_has_active_internal_ride', { p_driver_id: driverId });
+        if (activeRideError) {
+            console.error('Driver active-ride lookup failed:', activeRideError);
+        }
+        if (activeRide === true) {
+            return res.status(200).json({
+                success: false,
+                error: 'السائق مشغول برحلة داخلية سارية حالياً.'
+            });
+        }
+
+        // لا يصل إشعار الرحلة الداخلية إلا لسائق مفعّل وضع العمل وموقعه حديث.
         const { data: location, error: locationError } = await tarhalDB
             .from('driver_locations')
-            .select('is_online, is_available, last_seen, online_until, car_type')
+            .select('last_seen, car_type')
             .eq('driver_id', driverId)
             .maybeSingle();
 
@@ -106,17 +118,18 @@ export default async function handler(req, res) {
             console.error('Driver location lookup failed:', locationError);
         }
 
-        const nowMs = Date.now();
         const lastSeenMs = location?.last_seen ? new Date(location.last_seen).getTime() : 0;
-        const onlineUntilMs = location?.online_until ? new Date(location.online_until).getTime() : 0;
-        const hasFreshHeartbeat = lastSeenMs >= nowMs - 2 * 60 * 1000;
-        const withinWorkModeWindow = hasFreshHeartbeat || onlineUntilMs > nowMs;
-        const workModeActive = Boolean(location?.is_online) && Boolean(location?.is_available) && withinWorkModeWindow;
-        const categoryMatches = !vehicleType || !location?.car_type ||
-            String(location.car_type).toLowerCase() === String(vehicleType).toLowerCase();
+        const hasFreshLocation = lastSeenMs >= Date.now() - 30 * 60 * 1000;
+        const workModeActive = driver.work_mode === true
+            && driver.is_active === true
+            && driver.is_approved !== false
+            && hasFreshLocation;
+        const driverCarType = driver.car_type || driver.vehicle_type || location?.car_type || '';
+        const categoryMatches = !vehicleType || !driverCarType ||
+            String(driverCarType).toLowerCase() === String(vehicleType).toLowerCase();
 
         if (!workModeActive || !categoryMatches) {
-            console.log(` Driver ${driverId} is not eligible for an internal ride (online=${location?.is_online}, available=${location?.is_available}, fresh=${withinWorkModeWindow}, category=${location?.car_type}/${vehicleType}).`);
+            console.log(` Driver ${driverId} is not eligible for an internal ride (work_mode=${driver.work_mode}, active=${driver.is_active}, approved=${driver.is_approved}, fresh=${hasFreshLocation}, category=${driverCarType}/${vehicleType}).`);
             return res.status(200).json({
                 success: false,
                 error: 'السائق غير متصل بوضع العمل أو غير متاح لاستقبال الطلبات حالياً.'
