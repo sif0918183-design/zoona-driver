@@ -3696,15 +3696,35 @@ window.trackaRideApi = async function(action, payload = {}) {
 
         let workMode = null;
         try {
-            const { data, error } = await tarhalDB
-                .from('drivers')
-                .select('work_mode')
-                .eq('id', currentDriver.id)
-                .maybeSingle();
-            if (error) throw error;
-            workMode = data?.work_mode === true;
+            const token = getTrackaDriverSessionToken();
+            const response = await fetch('/api/rides', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': token ? `Bearer ${token}` : ''
+                },
+                body: JSON.stringify({ action: 'driver_work_mode_status' })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (response.ok && data.success !== false && typeof data.work_mode === 'boolean') {
+                workMode = data.work_mode;
+            }
         } catch (e) {
-            console.warn('Could not load persistent work mode:', e.message || e);
+            console.warn('Could not load persistent work mode from API:', e.message || e);
+        }
+
+        if (workMode === null) {
+            try {
+                const { data, error } = await tarhalDB
+                    .from('drivers')
+                    .select('work_mode')
+                    .eq('id', currentDriver.id)
+                    .maybeSingle();
+                if (error) throw error;
+                workMode = data?.work_mode === true;
+            } catch (e) {
+                console.warn('Could not load persistent work mode:', e.message || e);
+            }
         }
 
         const wasOnline = workMode === null
