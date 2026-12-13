@@ -2398,7 +2398,7 @@ document.getElementById('ride-request-form')?.addEventListener('submit', async f
     const notes = document.getElementById('notes').value;
 
     const travelDate = document.getElementById('travel-date').value;
-    const travelTime = document.getElementById('travel-time').value;
+    const travelTime = (document.getElementById('travel-time').value || '').slice(0, 5);
     const travelPassengers = document.getElementById('travel-passengers').value;
     const travelLuggage = document.getElementById('travel-luggage').value;
 
