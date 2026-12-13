@@ -3066,9 +3066,33 @@ window.trackaRideApi = async function(action, payload = {}) {
             this.reconnectAttempts = 0;
             this.maxReconnectAttempts = 10;
             this.lastUpdateTime = null;
+            this.lastPosition = null;
+            this.lastActivationError = null;
             this.forceStop = false;
             
             console.log(` Forever Online Manager created for driver: ${this.driverId}`);
+        }
+
+        async postDriverLocationAction(action, extra = {}) {
+            const token = getTrackaDriverSessionToken();
+            const response = await fetch('/api/rides', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': token ? `Bearer ${token}` : ''
+                },
+                body: JSON.stringify({ action, ...extra })
+            });
+            let data = {};
+            try {
+                data = await response.json();
+            } catch (e) {
+                data = {};
+            }
+            if (!response.ok || data.success === false) {
+                throw new Error(data.error || 'فشل تحديث موقع السائق');
+            }
+            return data;
         }
 
         computeOnlineUntil() {
@@ -3094,10 +3118,12 @@ window.trackaRideApi = async function(action, payload = {}) {
                 this.setupEventListeners();
                 
                 console.log(' FOREVER ONLINE mode ACTIVATED');
+                this.lastActivationError = null;
                 return true;
-                
+
             } catch (error) {
                 console.error('❌ Failed to activate forever online:', error);
+                this.lastActivationError = error;
                 if (typeof showNotification === 'function') {
                     showNotification('❌ فشل تفعيل وضع العمل: ' + (error.message || error), 'error');
                 }
@@ -3133,9 +3159,10 @@ window.trackaRideApi = async function(action, payload = {}) {
 
                 const lat = position.coords.latitude;
                 const lng = position.coords.longitude;
+                this.lastPosition = { lat, lng };
 
                 const now = new Date().toISOString();
-                
+
                 const locationData = {
                     is_online: true,
                     is_available: true,
@@ -3147,18 +3174,45 @@ window.trackaRideApi = async function(action, payload = {}) {
                     updated_at: now
                 };
 
-                const { error: upsertError } = await tarhalDB
-                    .from('driver_locations')
-                    .upsert({
-                        driver_id: this.driverId,
-                        ...locationData
-                    }, { onConflict: 'driver_id' });
+                try {
+                    const { data: existing, error: selectError } = await tarhalDB
+                        .from('driver_locations')
+                        .select('driver_id')
+                        .eq('driver_id', this.driverId)
+                        .maybeSingle();
 
-                if (upsertError) throw upsertError;
+                    if (selectError) throw selectError;
+
+                    if (existing) {
+                        const { data: updatedLocation, error: updateError } = await tarhalDB
+                            .from('driver_locations')
+                            .update(locationData)
+                            .eq('driver_id', this.driverId)
+                            .select('driver_id')
+                            .maybeSingle();
+
+                        if (updateError) throw updateError;
+                        if (!updatedLocation) {
+                            throw new Error('لم يُحدّث سجل موقع السائق؛ تحقق من صلاحية الجلسة وسياسة RLS.');
+                        }
+                    } else {
+                        const { error: insertError } = await tarhalDB
+                            .from('driver_locations')
+                            .insert({
+                                driver_id: this.driverId,
+                                ...locationData
+                            });
+
+                        if (insertError) throw insertError;
+                    }
+                } catch (directError) {
+                    console.warn('⚠️ Direct driver location write failed, using server fallback:', directError.message || directError);
+                    await this.postDriverLocationAction('driver_location_online', { lat, lng });
+                }
 
                 console.log('✅ Driver location record ensured');
                 return true;
-                
+
             } catch (error) {
                 console.error('❌ Error ensuring driver location record:', error);
                 throw error;
@@ -3166,9 +3220,8 @@ window.trackaRideApi = async function(action, payload = {}) {
         }
 
         async forceOfflineStatus() {
+            const now = new Date().toISOString();
             try {
-                const now = new Date().toISOString();
-                
                 const { error } = await tarhalDB
                     .from('driver_locations')
                     .update({
@@ -3184,16 +3237,17 @@ window.trackaRideApi = async function(action, payload = {}) {
 
                 console.log(`✅ FORCED OFFLINE at ${now}`);
                 return true;
-            } catch (error) {
-                console.error('❌ Failed to force offline status:', error);
-                throw error;
+            } catch (directError) {
+                console.warn('⚠️ Direct offline write failed, using server fallback:', directError.message || directError);
+                await this.postDriverLocationAction('driver_location_offline');
+                console.log(`✅ FORCED OFFLINE at ${now} (server fallback)`);
+                return true;
             }
         }
 
         async updateLastSeen() {
+            const now = new Date().toISOString();
             try {
-                const now = new Date().toISOString();
-                
                 const { error } = await tarhalDB
                     .from('driver_locations')
                     .update({
@@ -3203,13 +3257,23 @@ window.trackaRideApi = async function(action, payload = {}) {
                     })
                     .eq('driver_id', this.driverId);
 
-                if (error) return false;
+                if (error) throw error;
 
                 this.lastUpdateTime = now;
                 return true;
-            } catch (error) {
-                console.error('❌ Failed to update last seen:', error);
-                return false;
+            } catch (directError) {
+                console.warn('⚠️ Direct heartbeat failed, using server fallback:', directError.message || directError);
+                try {
+                    const extra = this.lastPosition
+                        ? { lat: this.lastPosition.lat, lng: this.lastPosition.lng }
+                        : {};
+                    await this.postDriverLocationAction('driver_location_heartbeat', extra);
+                    this.lastUpdateTime = now;
+                    return true;
+                } catch (fallbackError) {
+                    console.error('❌ Failed to update last seen:', fallbackError);
+                    return false;
+                }
             }
         }
 
@@ -3262,6 +3326,7 @@ window.trackaRideApi = async function(action, payload = {}) {
 
                     const lat = position.coords.latitude;
                     const lng = position.coords.longitude;
+                    this.lastPosition = { lat, lng };
                     const nowMs = Date.now();
                     const moved = lastLat === null
                         || Math.abs(lat - lastLat) > 0.0001
@@ -3460,7 +3525,10 @@ window.trackaRideApi = async function(action, payload = {}) {
                 const activated = await foreverOnlineManager.activate(position);
                 
                 if (!activated) {
-                    throw new Error('فشل تفعيل النظام');
+                    const detail = foreverOnlineManager && foreverOnlineManager.lastActivationError
+                        ? foreverOnlineManager.lastActivationError.message
+                        : '';
+                    throw new Error(detail ? `فشل تفعيل النظام: ${detail}` : 'فشل تفعيل النظام');
                 }
                 
                 statusIndicator.className = 'status-indicator status-online';

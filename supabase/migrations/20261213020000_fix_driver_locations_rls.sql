@@ -11,6 +11,13 @@ alter table public.driver_locations enable row level security;
 
 grant select, insert, update on public.driver_locations to anon, authenticated;
 
+-- The policies below call this SECURITY DEFINER helper. It must be executable
+-- by the PostgREST roles, otherwise every policy evaluation fails.
+grant execute on function public.get_custom_session_id() to anon, authenticated;
+
+-- The passenger-tracking policy reads rides through a subquery.
+grant select on public.rides to anon, authenticated;
+
 drop policy if exists "Driver Read Own Location" on public.driver_locations;
 create policy "Driver Read Own Location" on public.driver_locations
     for select to anon, authenticated

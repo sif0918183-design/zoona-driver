@@ -21,6 +21,17 @@ async function hasActiveLimousineContract(userId, role) {
     return !!(data && data.length);
 }
 
+const DEFAULT_WORK_MODE_HOURS = 8;
+
+async function getWorkModeDurationHours() {
+    const { data } = await supabase.from('system_settings')
+        .select('value')
+        .eq('key', 'driver_work_mode_duration_hours')
+        .maybeSingle();
+    const hours = Number(data && data.value);
+    return Number.isFinite(hours) && hours > 0 ? hours : DEFAULT_WORK_MODE_HOURS;
+}
+
 export default async function handler(req, res) {
     // Enable CORS
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -120,6 +131,87 @@ export default async function handler(req, res) {
                 .eq('driver_id', session.id).eq('status', 'completed');
             if (error) throw error;
             return res.status(200).json({ success: true, count: count || 0 });
+        }
+
+        // --- DRIVER WORK-MODE LOCATION (SERVICE-ROLE FALLBACK) ---
+        // The driver app writes driver_locations directly when RLS permits it.
+        // These actions are the reliable fallback when a policy blocks that write.
+        if (['driver_location_online', 'driver_location_heartbeat', 'driver_location_offline'].includes(action)) {
+            if (session.role !== 'driver') {
+                return res.status(403).json({ success: false, error: 'هذه العملية متاحة للسائق فقط' });
+            }
+
+            const now = new Date().toISOString();
+
+            if (action === 'driver_location_offline') {
+                const { error } = await supabase.from('driver_locations')
+                    .update({
+                        is_online: false,
+                        is_available: false,
+                        last_seen: now,
+                        online_until: null,
+                        updated_at: now
+                    })
+                    .eq('driver_id', session.id);
+                if (error) throw error;
+                return res.status(200).json({ success: true });
+            }
+
+            const { data: driver, error: driverError } = await supabase
+                .from('drivers')
+                .select('id, car_type, vehicle_type, is_active, is_approved, is_banned, ban_until')
+                .eq('id', session.id)
+                .maybeSingle();
+            if (driverError) throw driverError;
+            if (!driver) return res.status(404).json({ success: false, error: 'السائق غير موجود' });
+            if (!driver.is_active) return res.status(403).json({ success: false, error: 'حساب السائق غير مفعل' });
+            if (driver.is_banned && driver.ban_until && new Date(driver.ban_until) > new Date()) {
+                return res.status(403).json({ success: false, error: 'حساب السائق معلق ومحظور حالياً' });
+            }
+
+            const lat = Number(req.body.lat);
+            const lng = Number(req.body.lng);
+            const hasPosition = Number.isFinite(lat) && Number.isFinite(lng)
+                && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+
+            if (action === 'driver_location_online' && !hasPosition) {
+                return res.status(400).json({ success: false, error: 'إحداثيات الموقع مطلوبة لتفعيل وضع العمل' });
+            }
+
+            const hours = await getWorkModeDurationHours();
+            const onlineUntil = new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
+            const carType = driver.car_type || driver.vehicle_type || null;
+
+            const payload = {
+                driver_id: session.id,
+                is_online: true,
+                is_available: true,
+                last_seen: now,
+                online_until: onlineUntil,
+                updated_at: now
+            };
+            if (hasPosition) {
+                payload.lat = lat;
+                payload.lng = lng;
+            }
+            if (carType) payload.car_type = carType;
+
+            const { error: upsertError } = await supabase.from('driver_locations')
+                .upsert(payload, { onConflict: 'driver_id' });
+            if (upsertError) {
+                const { data: updated, error: updateError } = await supabase.from('driver_locations')
+                    .update(payload)
+                    .eq('driver_id', session.id)
+                    .select('driver_id')
+                    .maybeSingle();
+                if (updateError) throw updateError;
+                if (!updated) {
+                    const { error: insertError } = await supabase.from('driver_locations').insert(payload);
+                    if (insertError) throw insertError;
+                }
+            }
+
+            return res.status(200).json({ success: true, online_until: onlineUntil, car_type: carType });
         }
 
         // --- SECURE PASSENGER-OWNED SEARCH MUTATIONS ---
