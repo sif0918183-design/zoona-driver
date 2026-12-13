@@ -497,8 +497,12 @@ export default async function handler(req, res) {
                 return res.status(403).json({ success: false, error: 'غير مصرح: لا يمكنك إنشاء طلب رحلة باسم راكب آخر' });
             }
 
-            // Check restrictions
-            await checkPassengerRestrictions(passengerId, departureTime, fromCity, toCity, settings);
+            // Check restrictions (validation errors are client errors, not server failures)
+            try {
+                await checkPassengerRestrictions(passengerId, departureTime, fromCity, toCity, settings);
+            } catch (err) {
+                return res.status(400).json({ success: false, error: err.message });
+            }
 
             // Fetch customer name/phone
             const { data: customer } = await supabase
