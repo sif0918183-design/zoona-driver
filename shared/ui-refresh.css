@@ -446,9 +446,10 @@ textarea:focus,
 }
 
 .tabs .tab.active {
-    background: #fff;
-    color: var(--ui-primary);
-    box-shadow: var(--ui-shadow-sm);
+    background: linear-gradient(135deg, var(--Tracka-primary, #0b7a5c), var(--Tracka-primary-dark, #005f41)) !important;
+    color: #fff !important;
+    border-color: var(--Tracka-primary, #0b7a5c) !important;
+    box-shadow: 0 4px 12px var(--Tracka-emerald-glow, rgba(0, 139, 94, 0.25));
 }
 
 .notice {
