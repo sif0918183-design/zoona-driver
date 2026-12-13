@@ -4,7 +4,9 @@
 -- driver app's select-before-upsert could not see an existing location row, and
 -- work-mode activation failed for drivers that already had a row.
 --
--- Scope reads to the driver owner and to passengers tracking an active ride.
+-- Scope reads to the driver owner. Passenger tracking is already covered by
+-- the existing tracka_driver_location_read_own_or_active_passenger policy,
+-- which uses the SECURITY DEFINER helper tracka_passenger_can_read_driver_location.
 -- The passenger search/map RPCs are SECURITY DEFINER and keep reading all rows.
 
 alter table public.driver_locations enable row level security;
@@ -34,15 +36,9 @@ create policy "Driver Update Own Location" on public.driver_locations
     using (driver_id = public.get_custom_session_id())
     with check (driver_id = public.get_custom_session_id());
 
+-- This policy used a direct subquery on public.rides. Anon/authenticated have
+-- no table privilege on rides, so every driver_locations read failed with
+-- "permission denied for table rides". The existing tracka policy above uses a
+-- SECURITY DEFINER helper instead. Drop the redundant policy if an earlier run
+-- of this migration created it.
 drop policy if exists "Passenger Read Driver Location For Active Ride" on public.driver_locations;
-create policy "Passenger Read Driver Location For Active Ride" on public.driver_locations
-    for select to anon, authenticated
-    using (
-        exists (
-            select 1
-            from public.rides r
-            where r.driver_id = driver_locations.driver_id
-              and r.passenger_id = public.get_custom_session_id()
-              and r.status in ('accepted', 'arrived', 'ongoing')
-        )
-    );
