@@ -800,6 +800,26 @@ export default async function handler(req, res) {
                 return res.status(400).json({ success: false, error: 'السائق المحدد لم يقبل هذه الرحلة' });
             }
 
+            // Prevent selecting a driver who is already committed to another trip
+            // departing inside the lockout window.
+            const { data: otherDriverTrips } = await supabase
+                .from('travel_trips')
+                .select('id, departure_time, status')
+                .eq('driver_id', driverId)
+                .in('status', ['driver_selected', 'in_progress', 'commission_reserved', 'final_active'])
+                .neq('ride_request_id', rideId);
+
+            for (const otherTrip of (otherDriverTrips || [])) {
+                if (!otherTrip.departure_time) continue;
+                const hoursUntilOtherDeparture = (new Date(otherTrip.departure_time).getTime() - serverTime.getTime()) / (1000 * 60 * 60);
+                if (hoursUntilOtherDeparture <= settings.driver_lock_hours && hoursUntilOtherDeparture >= -12) {
+                    return res.status(400).json({
+                        success: false,
+                        error: `السائق لديه رحلة أخرى خلال ${settings.driver_lock_hours} ساعات. اختر سائقاً آخر أو موعداً أبعد.`
+                    });
+                }
+            }
+
             // 1. Atomically claim the request; a concurrent selection must not overwrite it.
             const { data: claimedRide, error: claimError } = await supabase
                 .from('ride_requests')
