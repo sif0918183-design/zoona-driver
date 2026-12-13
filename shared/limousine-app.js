@@ -18,11 +18,18 @@
   let fundingAttemptedAt = null;
   let fundingRetryProcessing = false;
   const fundingRetrySlots = new Set();
+  let chatPollTimer = null;
+  let chatPollContract = null;
   const money = n => Math.round(Number(n || 0)).toLocaleString('en-US') + ' ج.س';
   function isContractAccessible(c) {
     const allowed=['booked','active','completion_requested','disputed'];
     const end=c?.scheduled_end_at?new Date(c.scheduled_end_at).getTime():NaN;
     return allowed.includes(c?.status) && !c?.actual_ended_at && Number.isFinite(end) && end>Date.now();
+  }
+  function canReadContractChat(c) {
+    const allowed=['booked','active','completion_requested','disputed','awaiting_settlement'];
+    const end=c?.scheduled_end_at?new Date(c.scheduled_end_at).getTime():NaN;
+    return allowed.includes(c?.status) && Number.isFinite(end) && end>Date.now();
   }
   const date = d => { if (!d) return '—'; const value=new Date(d); if (!Number.isFinite(value.getTime())) return '—'; const day=new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'short',year:'numeric'}).format(value); const parts=new Intl.DateTimeFormat('en-US',{hour:'numeric',minute:'2-digit',hour12:true}).formatToParts(value); const hour=parts.find(x=>x.type==='hour')?.value||''; const minute=parts.find(x=>x.type==='minute')?.value||'00'; const period=parts.find(x=>x.type==='dayPeriod')?.value==='AM'?'ص':'م'; return day+' — الساعة '+hour+':'+minute+' '+period; };
   const statusNames = {
@@ -310,33 +317,59 @@
     } catch(e){notice(e.message==='تعذر تحميل عارض العقد.'||e.message==='تعذر تهيئة عارض العقد.'
       ?'تعذر فتح العقد الآن. أعد تحميل الصفحة وحاول مرة أخرى.':e.message,true);}
   }
+  function stopChatPolling() {
+    if (chatPollTimer) { clearInterval(chatPollTimer); chatPollTimer = null; }
+    chatPollContract = null;
+  }
+  function startChatPolling(contractId) {
+    stopChatPolling();
+    chatPollContract = contractId;
+    chatPollTimer = setInterval(async () => {
+      if (chatPollContract !== contractId) return;
+      const box = $('chat-' + contractId);
+      if (!box || box.hidden) { stopChatPolling(); return; }
+      if (!canReadContractChat(contracts.find(x => x.id === contractId))) { stopChatPolling(); return; }
+      try { await loadMessages(contractId); } catch (e) {}
+    }, 5000);
+  }
   async function loadChats() {
+    stopChatPolling();
     const d=await api('list_contracts',{driverId:user.id,passengerId:user.id});
     const items=d.contracts||[];
     contracts=items;
     $('chats').innerHTML=items.length?items.map(c=>{
-      const canChat=isContractAccessible(c);
+      const canRead=canReadContractChat(c);
+      const canSend=isContractAccessible(c);
       return '<article class="card"><div class="line"><strong>محادثة عقد التأجير</strong><span class="pill">'+esc(statusNames[c.status]||c.status)+'</span></div>'+
       '<p><b>المدينة:</b> '+esc(c.city_name||c.pickup_area||'—')+' · <b>المدة:</b> '+Number(c.duration_days||0)+' يوم</p><p>'+date(c.start_at)+' — '+date(c.scheduled_end_at)+'</p>'+
-      (canChat?'<button class="small" data-open-chat="'+esc(c.id)+'">فتح المحادثة</button>'+
-      '<div class="chat" id="chat-'+esc(c.id)+'" hidden><div class="messages" id="messages-'+esc(c.id)+'"></div><div class="line"><input id="msg-'+esc(c.id)+'" placeholder="اكتب رسالتك"><button class="small" data-send-chat="'+esc(c.id)+'">إرسال</button></div></div>':
+      (canRead?'<button class="small" data-open-chat="'+esc(c.id)+'">فتح المحادثة</button>'+
+      '<div class="chat" id="chat-'+esc(c.id)+'" hidden><div class="messages" id="messages-'+esc(c.id)+'"></div>'+
+      (canSend?'<div class="line"><input id="msg-'+esc(c.id)+'" placeholder="اكتب رسالتك"><button class="small" data-send-chat="'+esc(c.id)+'">إرسال</button></div>':
+        '<p class="muted">المحادثة للقراءة فقط بانتظار التسوية.</p>')+
+      '</div>':
       '<p class="muted">انتهت مدة العقد أو أُلغي أو انسحب السائق؛ لا يمكن فتح محادثة جديدة أو إرسال رسائل لهذا العقد.</p>')+'</article>';
     }).join(''):'<div class="empty">لا توجد محادثات حتى الآن.</div>';
     $('chats').querySelectorAll('[data-open-chat]').forEach(btn=>btn.onclick=async()=>{
       const c=btn.dataset.openChat,box=$('chat-'+c);
-      if(!isContractAccessible(contracts.find(x=>x.id===c))){notice('انتهت مدة العقد أو أُلغي؛ لا يمكن فتح المحادثة.',true);await loadChats();return;}
+      if(!canReadContractChat(contracts.find(x=>x.id===c))){notice('انتهت مدة العقد أو أُلغي؛ لا يمكن فتح المحادثة.',true);await loadChats();return;}
+      const opening=box.hidden;
       box.hidden=!box.hidden;
-      if(!box.hidden)try{await loadMessages(c);}catch(e){box.hidden=true;notice(e.message,true);}
+      if(opening){
+        startChatPolling(c);
+        try{await loadMessages(c);}catch(e){box.hidden=true;stopChatPolling();notice(e.message,true);}
+      } else {
+        stopChatPolling();
+      }
     });
     $('chats').querySelectorAll('[data-send-chat]').forEach(btn=>btn.onclick=async()=>{
       const c=btn.dataset.sendChat,field=$('msg-'+c);
-      try{if(!isContractAccessible(contracts.find(x=>x.id===c)))throw new Error('انتهت مدة العقد أو أُلغي؛ لا يمكن إرسال رسائل.');await api('send_message',{contractId:c,message:field.value});field.value='';await loadMessages(c);}
+      try{if(!isContractAccessible(contracts.find(x=>x.id===c)))throw new Error('المحادثة للقراءة فقط بانتظار التسوية.');await api('send_message',{contractId:c,message:field.value});field.value='';await loadMessages(c);}
       catch(e){notice(e.message,true);}
     });
   }
 
   async function loadMessages(contractId) {
-    if(!isContractAccessible(contracts.find(x=>x.id===contractId)))throw new Error('انتهت مدة العقد أو أُلغي؛ لا يمكن فتح المحادثة.');
+    if(!canReadContractChat(contracts.find(x=>x.id===contractId)))throw new Error('انتهت مدة العقد أو أُلغي؛ لا يمكن فتح المحادثة.');
     const d=await api('list_messages',{contractId});
     const target=$('messages-'+contractId);
     if(target) target.innerHTML=(d.messages||[]).map(m=>'<div class="message '+(m.sender_type===role?'mine':'')+'">'+esc(m.message)+'<small>'+date(m.created_at)+'</small></div>').join('');
@@ -528,6 +561,7 @@
   }
   function showSection(section, button) {
     activeSection=section;
+    if(section!=='chats')stopChatPolling();
     document.querySelectorAll('[data-section-panel]').forEach(el=>el.hidden=el.dataset.sectionPanel!==section);
     document.querySelectorAll('[data-section-button]').forEach(el=>{
       const selected=el.dataset.sectionButton===section;
@@ -580,6 +614,7 @@
     }).catch(e=>notice(e.message,true));
     setInterval(()=>loadNotifications().catch(()=>{}),45000);
     setInterval(()=>{
+      if(activeSection==='chats' && chatPollContract) return;
       sectionLoaded[activeSection]=false;
       loadSection(activeSection,true).catch(()=>{});
     },60000);
