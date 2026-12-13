@@ -1708,7 +1708,7 @@ async function showActiveTripModal(trip) {
     }
     if (trip.passenger_id) {
         try {
-            const token = localStorage.getItem('tarhal_session_token') || btoa(JSON.stringify({id: currentUser.id, exp: Date.now() + 86400000}));
+            const token = localStorage.getItem('tarhal_session_token') || localStorage.getItem('session_token');
             const res = await fetch('/api/travel-platform', {
                 method: 'POST',
                 headers: {
@@ -3134,11 +3134,10 @@ async function loadAvailableRides() {
             // Check if departure time has passed
             const parsedNotes = parseRideNotes(req.notes) || {};
             const depISO = req.departure_time || (parsedNotes.day ? `${parsedNotes.year || '2026'}-${String(parsedNotes.month).padStart(2,'0')}-${String(parsedNotes.day).padStart(2,'0')}T${String(parsedNotes.period === 'مساءً' && parseInt(parsedNotes.hour) < 12 ? parseInt(parsedNotes.hour) + 12 : parsedNotes.hour).padStart(2,'0')}:${String(parsedNotes.minute||'00').padStart(2,'0')}:00` : null);
-            if (depISO) {
-                const departureTime = new Date(depISO);
-                if (!isNaN(departureTime.getTime()) && departureTime < now) {
-                    continue; // Skip expired ride
-                }
+            if (!depISO) continue; // Legacy request without a usable departure time
+            const departureTime = new Date(depISO);
+            if (isNaN(departureTime.getTime()) || departureTime <= now) {
+                continue; // Skip expired or invalid ride
             }
 
             const rideRank = getCategoryRank(req.vehicle_category);
@@ -3192,16 +3191,20 @@ function displayAvailableRides() {
 
                 ${(() => {
                     const parsed = parseRideNotes(ride.notes);
-                    if (parsed) {
-                        return `
-                            <div class="ride-detail"><i class="ph-light ph-calendar"></i><span><b>زمن الرحلة:</b> ${parsed.day}/${parsed.month}/${parsed.year} - الساعة ${parsed.hour}:${parsed.minute} ${parsed.period}</span></div>
-                            <div class="ride-detail"><i class="ph-light ph-users"></i><span><b>عدد الركاب:</b> ${parsed.passengers}</span></div>
-                            <div class="ride-detail"><i class="ph-light ph-package"></i><span><b>وزن الأمتعة:</b> ${parsed.luggage} كجم</span></div>
-                            <div class="ride-detail"><i class="ph-light ph-note"></i><span><b>ملاحظات إضافية:</b> ${renderExpandableNotes(parsed.additional_notes, 'avail-note-' + ride.id)}</span></div>
-                        `;
-                    } else {
-                        return ride.notes ? `<div class="ride-detail"><i class="ph-light ph-note"></i><span><b>ملاحظات إضافية:</b> ${renderExpandableNotes(ride.notes, 'avail-note-' + ride.id)}</span></div>` : '';
+                    const depISO = ride.departure_time || (parsed?.day ? `${parsed.year || '2026'}-${String(parsed.month).padStart(2,'0')}-${String(parsed.day).padStart(2,'0')}T${String(parsed.period === 'مساءً' && parseInt(parsed.hour) < 12 ? parseInt(parsed.hour) + 12 : parsed.hour).padStart(2,'0')}:${String(parsed.minute||'00').padStart(2,'0')}:00` : null);
+                    const depDate = depISO ? new Date(depISO) : null;
+                    let html = '';
+                    if (depDate && !isNaN(depDate.getTime())) {
+                        html += `<div class="ride-detail"><i class="ph-light ph-calendar"></i><span><b>موعد الرحلة:</b> ${formatDate(depDate.toISOString())} الساعة ${formatTime(depDate.toISOString())}</span></div>`;
                     }
+                    if (parsed) {
+                        html += `<div class="ride-detail"><i class="ph-light ph-users"></i><span><b>عدد الركاب:</b> ${parsed.passengers}</span></div>
+                            <div class="ride-detail"><i class="ph-light ph-package"></i><span><b>وزن الأمتعة:</b> ${parsed.luggage} كجم</span></div>
+                            <div class="ride-detail"><i class="ph-light ph-note"></i><span><b>ملاحظات إضافية:</b> ${renderExpandableNotes(parsed.additional_notes, 'avail-note-' + ride.id)}</span></div>`;
+                    } else if (ride.notes) {
+                        html += `<div class="ride-detail"><i class="ph-light ph-note"></i><span><b>ملاحظات إضافية:</b> ${renderExpandableNotes(ride.notes, 'avail-note-' + ride.id)}</span></div>`;
+                    }
+                    return html;
                 })()}
             </div>
             <div style="display:flex;gap:0.5rem;margin-top:0.75rem;">
@@ -3273,16 +3276,27 @@ async function driverAcceptsRide(rideId) {
             return;
         }
 
-        await travelSupabase.from('ride_driver_acceptances').insert([{
-            ride_id: rideId,
-            driver_id: currentUser.id,
-            status: 'accepted',
-            accepted_at: new Date().toISOString()
-        }]);
+        const token = localStorage.getItem('session_token') || localStorage.getItem('tarhal_session_token');
+        const response = await fetch('/api/travel-platform', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': token ? `Bearer ${token}` : ''
+            },
+            body: JSON.stringify({
+                action: 'driver_accept',
+                rideId,
+                driverId: currentUser.id
+            })
+        });
+        const resData = await response.json();
+        if (!response.ok || !resData.success) {
+            throw new Error(resData.error || 'فشل قبول الرحلة');
+        }
 
         sendTravelPush({ type: 'DRIVER_OFFER', rideId: rideId });
 
-        const driverNumber = (existing?.length || 0) + 1;
+        const driverNumber = resData.currentAcceptedCount || ((existing?.length || 0) + 1);
         showNotification(`تم قبول الرحلة! أنت السائق رقم ${driverNumber}`, 'success');
         await loadAvailableRides();
     } catch(err) {

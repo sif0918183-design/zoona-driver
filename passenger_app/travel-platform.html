@@ -765,52 +765,14 @@
                         </div>
                         <div class="grid grid-2">
                             <div class="form-group">
-                                <label class="form-label">تاريخ الرحلة (يوم/شهر/سنة) <span style="color: red;">*</span></label>
-                                <div style="display: flex; gap: 0.5rem;">
-                                    <select class="form-control form-select" id="travel-day" required style="flex: 1.2; padding: 0.5rem 0.25rem; padding-left: 1.25rem; font-size: 0.85rem; background-position: left 0.25rem center; background-size: 0.75rem;">
-                                        <option value="">اليوم</option>
-                                        <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option>
-                                        <option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option>
-                                        <option value="11">11</option><option value="12">12</option><option value="13">13</option><option value="14">14</option><option value="15">15</option>
-                                        <option value="16">16</option><option value="17">17</option><option value="18">18</option><option value="19">19</option><option value="20">20</option>
-                                        <option value="21">21</option><option value="22">22</option><option value="23">23</option><option value="24">24</option><option value="25">25</option>
-                                        <option value="26">26</option><option value="27">27</option><option value="28">28</option><option value="29">29</option><option value="30">30</option>
-                                        <option value="31">31</option>
-                                    </select>
-                                    <select class="form-control form-select" id="travel-month" required style="flex: 1.2; padding: 0.5rem 0.25rem; padding-left: 1.25rem; font-size: 0.85rem; background-position: left 0.25rem center; background-size: 0.75rem;">
-                                        <option value="">الشهر</option>
-                                        <option value="1">1 (يناير)</option><option value="2">2 (فبراير)</option><option value="3">3 (مارس)</option>
-                                        <option value="4">4 (أبريل)</option><option value="5">5 (مايو)</option><option value="6">6 (يونيو)</option>
-                                        <option value="7">7 (يوليو)</option><option value="8">8 (أغسطس)</option><option value="9">9 (سبتمبر)</option>
-                                        <option value="10">10 (أكتوبر)</option><option value="11">11 (نوفمبر)</option><option value="12">12 (ديسمبر)</option>
-                                    </select>
-                                    <input type="text" class="form-control" id="travel-year" value="2026" readonly style="flex: 0.8; text-align: center; background: #e2e8f0; font-weight: bold; color: #475569; padding: 0.5rem 0.25rem; font-size: 0.85rem;">
-                                </div>
+                                <label class="form-label">تاريخ الرحلة <span style="color: red;">*</span></label>
+                                <input type="date" class="form-control" id="travel-date" required>
+                                <div style="font-size:0.72rem;color:var(--gray-500);margin-top:0.35rem;">من اليوم وحتى 30 يوماً فقط</div>
                             </div>
                             <div class="form-group">
                                 <label class="form-label">وقت الرحلة <span style="color: red;">*</span></label>
-                                <div style="display: flex; gap: 0.5rem; align-items: center;">
-                                    <select class="form-control form-select" id="travel-hour" required style="flex: 1; padding: 0.5rem 0.25rem; padding-left: 1.25rem; font-size: 0.85rem; background-position: left 0.25rem center; background-size: 0.75rem;">
-                                        <option value="">الساعة</option>
-                                        <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
-                                        <option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
-                                        <option value="9">9</option><option value="10">10</option><option value="11">11</option><option value="12">12</option>
-                                    </select>
-                                    <select class="form-control form-select" id="travel-minute" required style="flex: 1; padding: 0.5rem 0.25rem; padding-left: 1.25rem; font-size: 0.85rem; background-position: left 0.25rem center; background-size: 0.75rem;">
-                                        <option value="">الدقيقة</option>
-                                        <option value="00">00</option><option value="05">05</option><option value="10">10</option><option value="15">15</option>
-                                        <option value="20">20</option><option value="25">25</option><option value="30">30</option><option value="35">35</option>
-                                        <option value="40">40</option><option value="45">45</option><option value="50">50</option><option value="55">55</option>
-                                    </select>
-                                    <div style="display: flex; gap: 0.25rem; flex: 1.2;">
-                                        <label style="flex: 1; display: flex; align-items: center; justify-content: center; border: 1.5px solid var(--Tracka-primary); border-radius: var(--radius); padding: 0.5rem 0.25rem; cursor: pointer; font-size: 0.85rem; font-weight: bold; color: var(--Tracka-primary); background: #f0fdf4; margin: 0;" class="period-option">
-                                            <input type="radio" name="travel-period" value="صباحاً" required style="margin-left: 0.25rem; accent-color: var(--Tracka-primary);"> صباحاً
-                                        </label>
-                                        <label style="flex: 1; display: flex; align-items: center; justify-content: center; border: 1.5px solid var(--Tracka-primary); border-radius: var(--radius); padding: 0.5rem 0.25rem; cursor: pointer; font-size: 0.85rem; font-weight: bold; color: var(--Tracka-primary); background: #f0fdf4; margin: 0;" class="period-option">
-                                            <input type="radio" name="travel-period" value="مساءً" required style="margin-left: 0.25rem; accent-color: var(--Tracka-primary);"> مساءً
-                                        </label>
-                                    </div>
-                                </div>
+                                <input type="time" class="form-control" id="travel-time" required step="300">
+                                <div style="font-size:0.72rem;color:var(--gray-500);margin-top:0.35rem;">اختر موعداً في المستقبل</div>
                             </div>
                         </div>
                         <div class="grid grid-2">
@@ -1558,7 +1520,7 @@ async function showActiveTripModal(trip) {
     }
     if (trip.passenger_id) {
         try {
-            const token = localStorage.getItem('tarhal_session_token') || btoa(JSON.stringify({id: currentUser.id, exp: Date.now() + 86400000}));
+            const token = localStorage.getItem('tarhal_session_token') || localStorage.getItem('session_token');
             const res = await fetch('/api/travel-platform', {
                 method: 'POST',
                 headers: {
@@ -2405,20 +2367,38 @@ document.addEventListener('change', e => { if (e.target.id === 'from-city' || e.
 // ============================================
 // RIDE REQUEST FORM
 // ============================================
+function initTravelDateLimits() {
+    const dateEl = document.getElementById('travel-date');
+    const timeEl = document.getElementById('travel-time');
+    if (!dateEl || !timeEl) return;
+    const pad = n => String(n).padStart(2, '0');
+    // Sudan is UTC+2 year-round. Use the Sudan calendar date, not the device timezone.
+    const sudanNow = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    const toDateStr = d => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+    const minDate = toDateStr(sudanNow);
+    const maxDate = toDateStr(new Date(sudanNow.getTime() + 30 * 24 * 60 * 60 * 1000));
+    dateEl.min = minDate;
+    dateEl.max = maxDate;
+    const updateTimeMin = () => {
+        if (dateEl.value === minDate) {
+            timeEl.min = `${pad(sudanNow.getUTCHours())}:${pad(sudanNow.getUTCMinutes())}`;
+        } else {
+            timeEl.removeAttribute('min');
+        }
+    };
+    dateEl.addEventListener('change', updateTimeMin);
+    updateTimeMin();
+}
+initTravelDateLimits();
+
 document.getElementById('ride-request-form')?.addEventListener('submit', async function(e) {
     e.preventDefault();
     const fromCity = document.getElementById('from-city').value;
     const toCity = document.getElementById('to-city').value;
     const notes = document.getElementById('notes').value;
 
-    const travelDay = document.getElementById('travel-day').value;
-    const travelMonth = document.getElementById('travel-month').value;
-    const travelYearEl = document.getElementById('travel-year');
-    const travelYear = travelYearEl ? travelYearEl.value : '2026';
-    const travelHour = document.getElementById('travel-hour').value;
-    const travelMinute = document.getElementById('travel-minute').value;
-    const travelPeriodEl = document.querySelector('input[name="travel-period"]:checked');
-    const travelPeriod = travelPeriodEl ? travelPeriodEl.value : '';
+    const travelDate = document.getElementById('travel-date').value;
+    const travelTime = document.getElementById('travel-time').value;
     const travelPassengers = document.getElementById('travel-passengers').value;
     const travelLuggage = document.getElementById('travel-luggage').value;
 
@@ -2435,13 +2415,38 @@ document.getElementById('ride-request-form')?.addEventListener('submit', async f
         return;
     }
 
-    // Construct departure_time ISO string
-    let hour24 = parseInt(travelHour);
-    if (travelPeriod === 'مساءً' && hour24 < 12) hour24 += 12;
-    if (travelPeriod === 'صباحاً' && hour24 === 12) hour24 = 0;
+    // Validate and construct departure_time ISO string (Sudan time, UTC+2)
+    if (!travelDate || !travelTime) {
+        showNotification('يرجى تحديد تاريخ ووقت الرحلة', 'warning');
+        return;
+    }
+    const departureISO = `${travelDate}T${travelTime}:00+02:00`;
+    const departureDate = new Date(departureISO);
+    const now = new Date();
+    if (isNaN(departureDate.getTime())) {
+        showNotification('تاريخ أو وقت الرحلة غير صالح', 'error');
+        return;
+    }
+    if (departureDate.getTime() < now.getTime() + 5 * 60 * 1000) {
+        showNotification('لا يمكن اختيار موعد مضى. اختر موعداً بعد 5 دقائق على الأقل من الآن.', 'warning');
+        return;
+    }
+    const maxDeparture = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    if (departureDate.getTime() > maxDeparture.getTime()) {
+        showNotification('لا يمكن اختيار موعد بعد 30 يوماً من الآن.', 'warning');
+        return;
+    }
 
-    const pad = n => String(n).padStart(2, '0');
-    const departureISO = `${travelYear}-${pad(travelMonth)}-${pad(travelDay)}T${pad(hour24)}:${pad(travelMinute)}:00+02:00`;
+    const [yearPart, monthPart, dayPart] = travelDate.split('-');
+    const travelYear = yearPart;
+    const travelMonth = String(parseInt(monthPart, 10));
+    const travelDay = String(parseInt(dayPart, 10));
+    const hour24 = parseInt(travelTime.split(':')[0], 10);
+    const travelMinute = travelTime.split(':')[1];
+    const travelPeriod = hour24 >= 12 ? 'مساءً' : 'صباحاً';
+    let travelHour = hour24 % 12;
+    if (travelHour === 0) travelHour = 12;
+    travelHour = String(travelHour);
 
     const finalPrice = Math.round((route.base_price_eco || 30000) * cat.price_multiplier);
     const btn = document.getElementById('submit-ride-btn');
@@ -2946,7 +2951,7 @@ async function passengerSelectsDriver(rideId, driverId) {
     if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-inline"></span>'; }
 
     try {
-        const token = localStorage.getItem('tarhal_session_token') || btoa(JSON.stringify({id: currentUser.id, exp: Date.now() + 86400000}));
+        const token = localStorage.getItem('tarhal_session_token') || localStorage.getItem('session_token');
         const response = await fetch('/api/travel-platform', {
             method: 'POST',
             headers: {
@@ -3928,7 +3933,7 @@ function updateChatBadge(chats) {
 async function cancelRide(rideId) {
     if (!confirm('هل أنت متأكد من إلغاء هذه الرحلة؟')) return;
     try {
-        const token = localStorage.getItem('tarhal_session_token') || btoa(JSON.stringify({id: currentUser.id, exp: Date.now() + 86400000}));
+        const token = localStorage.getItem('tarhal_session_token') || localStorage.getItem('session_token');
         const response = await fetch('/api/travel-platform', {
             method: 'POST',
             headers: {
