@@ -183,6 +183,19 @@ export default async function handler(req, res) {
             return res.status(200).json({ success: true, work_mode: enabled });
         }
 
+        if (action === 'driver_work_mode_status') {
+            if (session.role !== 'driver') {
+                return res.status(403).json({ success: false, error: 'هذه العملية متاحة للسائق فقط' });
+            }
+            const { data, error } = await supabase
+                .from('drivers')
+                .select('work_mode')
+                .eq('id', session.id)
+                .maybeSingle();
+            if (error) throw error;
+            return res.status(200).json({ success: true, work_mode: data?.work_mode === true });
+        }
+
         if (action === 'driver_active_ride') {
             if (session.role !== 'driver') {
                 return res.status(403).json({ success: false, error: 'هذه العملية متاحة للسائق فقط' });
