@@ -3222,7 +3222,7 @@ window.trackaRideApi = async function(action, payload = {}) {
         async forceOfflineStatus() {
             const now = new Date().toISOString();
             try {
-                const { error } = await tarhalDB
+                const { data: updated, error } = await tarhalDB
                     .from('driver_locations')
                     .update({
                         is_online: false,
@@ -3231,9 +3231,12 @@ window.trackaRideApi = async function(action, payload = {}) {
                         online_until: null,
                         updated_at: now
                     })
-                    .eq('driver_id', this.driverId);
+                    .eq('driver_id', this.driverId)
+                    .select('driver_id')
+                    .maybeSingle();
 
                 if (error) throw error;
+                if (!updated) throw new Error('لم يتم تحديث سجل الموقع');
 
                 console.log(`✅ FORCED OFFLINE at ${now}`);
                 return true;
@@ -3248,16 +3251,19 @@ window.trackaRideApi = async function(action, payload = {}) {
         async updateLastSeen() {
             const now = new Date().toISOString();
             try {
-                const { error } = await tarhalDB
+                const { data: updated, error } = await tarhalDB
                     .from('driver_locations')
                     .update({
                         last_seen: now,
                         online_until: this.computeOnlineUntil(),
                         updated_at: now
                     })
-                    .eq('driver_id', this.driverId);
+                    .eq('driver_id', this.driverId)
+                    .select('driver_id')
+                    .maybeSingle();
 
                 if (error) throw error;
+                if (!updated) throw new Error('لم يتم تحديث سجل الموقع');
 
                 this.lastUpdateTime = now;
                 return true;
