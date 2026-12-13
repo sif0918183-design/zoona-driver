@@ -13,10 +13,31 @@ const db = process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
 
 const fail = (res, status, error) => res.status(status).json({ success: false, error });
 const adminSession = s => s?.role === 'admin' && s.id === 'tracka-admin';
+async function isCronAuthorized(req) {
+  const secret = process.env.CRON_SECRET;
+  const auth = String(req.headers.authorization || '');
+  if (secret && auth === `Bearer ${secret}`) return true;
+  if (!auth.startsWith('Bearer ')) return false;
+  const candidate = auth.slice(7);
+  if (!candidate) return false;
+  try {
+    const { data, error } = await db.rpc('limousine_cron_secret_matches', { p_secret: candidate });
+    if (error) throw error;
+    return data === true;
+  } catch (error) {
+    console.error('[Limousine API] Cron secret check failed:', error.message);
+    return false;
+  }
+}
 function isContractAccessible(contract) {
   const allowed = ['booked','active','completion_requested','disputed'];
   const end = contract?.scheduled_end_at ? new Date(contract.scheduled_end_at).getTime() : NaN;
   return allowed.includes(contract?.status) && !contract?.actual_ended_at && Number.isFinite(end) && end > Date.now();
+}
+function canReadContractChat(contract) {
+  const allowed = ['booked','active','completion_requested','disputed','awaiting_settlement'];
+  const end = contract?.scheduled_end_at ? new Date(contract.scheduled_end_at).getTime() : NaN;
+  return allowed.includes(contract?.status) && Number.isFinite(end) && end > Date.now();
 }
 
 function vehicleRank(value) {
@@ -95,12 +116,8 @@ export default async function handler(req, res) {
   if (!action) return fail(res, 400, 'Action is required');
 
   let session = null;
-  if (action === 'dispatch_notification') {
-    const secret = process.env.CRON_SECRET;
-    if (!secret || req.headers.authorization !== `Bearer ${secret}`) return fail(res, 401, 'غير مصرح');
-  } else if (action === 'process_due') {
-    const secret = process.env.CRON_SECRET;
-    if (!secret || req.headers.authorization !== `Bearer ${secret}`) return fail(res, 401, 'غير مصرح');
+  if (action === 'dispatch_notification' || action === 'process_due') {
+    if (!(await isCronAuthorized(req))) return fail(res, 401, 'غير مصرح');
   } else {
     try { session = verifyToken(req); }
     catch (e) { return fail(res, 401, 'غير مصرح'); }
@@ -192,6 +209,9 @@ export default async function handler(req, res) {
       const startAt=new Date(startDate+'T07:00:00+02:00'),durationDays=Number(b.durationDays);
       if(!Number.isFinite(startAt.getTime())||startAt.getTime()<=Date.now())return fail(res,400,'start_must_be_future');
       if(!Number.isInteger(durationDays)||durationDays<1||durationDays>90)return fail(res,400,'invalid_duration');
+      const { data: activeContract, error: activeContractError } = await db.rpc('limousine_user_has_active_contract', { p_user_id: id, p_role: 'passenger' });
+      if (activeContractError) throw activeContractError;
+      if (activeContract === true) return fail(res, 400, 'لديك عقد ليموزين سارٍ. لا يمكنك إنشاء طلب تأجير جديد حتى انتهاء العقد الحالي.');
       const { data, error } = await db.rpc('limousine_create_request', {
         p_passenger_id:id,p_city_id:b.cityId,p_pickup_area:b.pickupArea,
         p_start_at:startAt.toISOString(),p_duration_days:durationDays,
@@ -364,6 +384,13 @@ export default async function handler(req, res) {
 
     if (action === 'select_driver') {
       if (session?.role !== 'passenger' || id !== b.passengerId) return fail(res, 403, 'غير مصرح');
+      const { data: driver, error: driverError } = await db.from('drivers')
+        .select('id,is_active,is_approved,is_banned,is_available,status')
+        .eq('id', b.driverId).maybeSingle();
+      if (driverError) throw driverError;
+      if (!driver || !driver.is_active || !driver.is_approved || driver.is_banned || !driver.is_available || driver.status === 'SUSPENDED') {
+        return fail(res, 400, 'السائق لم يعد متاحاً لاستلام هذا الطلب. يرجى اختيار سائق آخر.');
+      }
       const { data, error } = await db.rpc('limousine_select_driver', { p_request_id: b.requestId, p_driver_id: b.driverId, p_passenger_id: id });
       if (error) throw error;
       return res.status(200).json({ success: true, result: data });
@@ -558,15 +585,19 @@ export default async function handler(req, res) {
     if (action === 'list_messages' || action === 'send_message' || action === 'request_end' || action === 'confirm_end' || action === 'reject_end' || action === 'raise_dispute') {
       if (!['passenger','driver'].includes(session?.role)) return fail(res, 403, 'غير مصرح');
       const { data: chat, error: chatError } = await db.from('limousine_chats').select('*').eq('contract_id', b.contractId).maybeSingle();
-      if (chatError || !chat) throw chatError || new Error('المحادثة غير موجودة');
+      if (chatError) throw chatError;
+      if (!chat) return fail(res, 404, 'المحادثة غير موجودة.');
       const owns = session.role === 'passenger' ? chat.passenger_id === id : chat.driver_id === id;
       if (!owns) return fail(res, 403, 'لا تملك صلاحية الوصول إلى هذه المحادثة أو العقد');
       const { data: contract, error: contractError } = await db.from('limousine_contracts').select('*').eq('id', chat.contract_id).maybeSingle();
-      if (contractError || !contract) throw contractError || new Error('العقد غير موجود');
+      if (contractError) throw contractError;
+      if (!contract) return fail(res, 404, 'العقد غير موجود.');
       if (contract.passenger_id !== chat.passenger_id || contract.driver_id !== chat.driver_id || contract.request_id !== chat.request_id)
         return fail(res, 403, 'بيانات المحادثة لا تطابق العقد');
-      if ((action === 'list_messages' || action === 'send_message') && !isContractAccessible(contract))
-        return fail(res, 403, 'انتهت مدة العقد أو أُلغي؛ لا يمكن فتح المحادثة أو إرسال رسائل.');
+      if (action === 'list_messages' && !canReadContractChat(contract))
+        return fail(res, 403, 'انتهت مدة العقد أو أُلغي؛ لا يمكن فتح المحادثة.');
+      if (action === 'send_message' && !isContractAccessible(contract))
+        return fail(res, 403, 'انتهت مدة العقد أو أُلغي؛ لا يمكن إرسال رسائل.');
 
       if (action === 'list_messages') {
         const { data, error } = await db.from('limousine_chat_messages').select('*').eq('chat_id', chat.id).order('created_at').limit(200);

@@ -2263,6 +2263,18 @@ function setupRideStatusListener() {
 // ============================================
 // AUTO-REFRESH
 // ============================================
+// Polling fallback for environments where Realtime does not carry the custom session header.
+let chatPollInFlight = false;
+setInterval(async () => {
+    const modal = document.getElementById('chat-modal');
+    if (!modal || modal.classList.contains('hidden') || !currentChat) return;
+    if (chatPollInFlight) return;
+    const chatId = currentChat.ride_id || currentChat.id;
+    if (!chatId) return;
+    chatPollInFlight = true;
+    try { await loadChatMessages(chatId); } catch (e) {} finally { chatPollInFlight = false; }
+}, 5000);
+
 function startPassengerAutoRefresh() {
     if (!passengerRefreshInterval) {
         passengerRefreshInterval = setInterval(async () => {
