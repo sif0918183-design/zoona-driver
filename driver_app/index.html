@@ -3196,8 +3196,8 @@ window.trackaRideApi = async function(action, payload = {}) {
                 const now = new Date().toISOString();
 
                 const locationData = {
-                    is_online: true,
-                    is_available: true,
+                    is_online: false,
+                    is_available: false,
                     lat: lat,
                     lng: lng,
                     car_type: this.driver ? this.driver.car_type : null,
