@@ -13,6 +13,22 @@ const db = process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
 
 const fail = (res, status, error) => res.status(status).json({ success: false, error });
 const adminSession = s => s?.role === 'admin' && s.id === 'tracka-admin';
+async function isCronAuthorized(req) {
+  const secret = process.env.CRON_SECRET;
+  const auth = String(req.headers.authorization || '');
+  if (secret && auth === `Bearer ${secret}`) return true;
+  if (!auth.startsWith('Bearer ')) return false;
+  const candidate = auth.slice(7);
+  if (!candidate) return false;
+  try {
+    const { data, error } = await db.rpc('limousine_cron_secret_matches', { p_secret: candidate });
+    if (error) throw error;
+    return data === true;
+  } catch (error) {
+    console.error('[Limousine API] Cron secret check failed:', error.message);
+    return false;
+  }
+}
 function isContractAccessible(contract) {
   const allowed = ['booked','active','completion_requested','disputed'];
   const end = contract?.scheduled_end_at ? new Date(contract.scheduled_end_at).getTime() : NaN;
@@ -100,12 +116,8 @@ export default async function handler(req, res) {
   if (!action) return fail(res, 400, 'Action is required');
 
   let session = null;
-  if (action === 'dispatch_notification') {
-    const secret = process.env.CRON_SECRET;
-    if (!secret || req.headers.authorization !== `Bearer ${secret}`) return fail(res, 401, 'غير مصرح');
-  } else if (action === 'process_due') {
-    const secret = process.env.CRON_SECRET;
-    if (!secret || req.headers.authorization !== `Bearer ${secret}`) return fail(res, 401, 'غير مصرح');
+  if (action === 'dispatch_notification' || action === 'process_due') {
+    if (!(await isCronAuthorized(req))) return fail(res, 401, 'غير مصرح');
   } else {
     try { session = verifyToken(req); }
     catch (e) { return fail(res, 401, 'غير مصرح'); }
