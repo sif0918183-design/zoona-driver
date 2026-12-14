@@ -96,7 +96,7 @@ export default async function handler(req, res) {
         }
 
         const { data: activeRide, error: activeRideError } = await tarhalDB
-            .rpc('driver_has_active_internal_ride', { p_driver_id: driverId });
+            .rpc('driver_has_other_active_internal_ride', { p_driver_id: driverId, p_ride_id: rideId });
         if (activeRideError) {
             console.error('Driver active-ride lookup failed:', activeRideError);
         }

@@ -600,7 +600,7 @@ export default async function handler(req, res) {
             }
 
             const { data: acceptActiveRide, error: acceptActiveRideError } = await supabase
-                .rpc('driver_has_active_internal_ride', { p_driver_id: driverId });
+                .rpc('driver_has_other_active_internal_ride', { p_driver_id: driverId, p_ride_id: rideId });
             if (acceptActiveRideError) throw acceptActiveRideError;
             if (acceptActiveRide === true) {
                 return res.status(403).json({ success: false, error: 'لديك رحلة داخلية سارية. لا يمكنك قبول رحلة أخرى حتى إنهاء الحالية.' });
