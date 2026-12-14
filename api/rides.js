@@ -75,11 +75,20 @@ export default async function handler(req, res) {
 
             const rideSelect = session.role === 'driver'
                 ? '*, passenger:passenger_id (id, full_name, phone, phone2)'
-                : '*, driver:driver_id (id, full_name, phone, whatsapp_number, car_model, car_color, car_plate)';
+                : '*';
             const { data: ride, error } = await supabase.from('rides')
                 .select(rideSelect).eq('id', rideId).maybeSingle();
             if (error) throw error;
             if (!ride) return res.status(404).json({ success: false, error: 'الرحلة غير موجودة' });
+
+            // rides.driver_id has no PostgREST relationship, so attach the driver explicitly.
+            if (session.role === 'passenger' && ride.driver_id) {
+                const { data: driver, error: driverError } = await supabase.from('drivers')
+                    .select('id, full_name, phone, whatsapp_number, car_model, car_color, car_plate')
+                    .eq('id', ride.driver_id).maybeSingle();
+                if (driverError) throw driverError;
+                ride.driver = driver || null;
+            }
 
             const participantId = session.role === 'passenger' ? ride.passenger_id : ride.driver_id;
             if (String(participantId || '') !== String(session.id)) {
