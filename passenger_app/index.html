@@ -4161,8 +4161,9 @@ async function handleNoDriversFound(rideId, userPosition, vehicleType) {
     try {
         const { ride: rideCheck } = await window.trackaRideApi('get_ride_status', { rideId });
         if (rideCheck && ['accepted', 'arrived', 'ongoing'].includes(rideCheck.status)) {
-            console.log('[handleNoDriversFound] Ride status is already accepted/active. Bypassing "No drivers" modal.');
+            console.log('[handleNoDriversFound] Ride status is already accepted/active. Opening active ride.');
             window.rideAcceptedProcessed = true;
+            window.location.href = `ride-accepted.html?id=${rideId}`;
             return;
         }
     } catch (e) {
@@ -4621,8 +4622,8 @@ async function runSequentialSearch(rideId, requestId, basePrice, totalPrice, dis
                 try {
                     const { ride: currentRide } = await window.trackaRideApi('get_ride_status', { rideId });
 
-                    if (!fetchErr && currentRide) {
-                        if (currentRide.status === 'accepted') {
+                    if (currentRide) {
+                        if (['accepted', 'arrived', 'ongoing'].includes(currentRide.status)) {
                             driverAccepted = true;
                             window.rideAcceptedProcessed = true;
                             break;
@@ -4638,6 +4639,19 @@ async function runSequentialSearch(rideId, requestId, basePrice, totalPrice, dis
                 await new Promise(resolve => setTimeout(resolve, 1000));
             }
             
+            // Accept may land between the last poll and the timeout.
+            if (!driverAccepted) {
+                try {
+                    const { ride: latestRide } = await window.trackaRideApi('get_ride_status', { rideId });
+                    if (latestRide && ['accepted', 'arrived', 'ongoing'].includes(latestRide.status)) {
+                        driverAccepted = true;
+                        window.rideAcceptedProcessed = true;
+                    }
+                } catch (e) {
+                    console.warn(e);
+                }
+            }
+
             if (driverAccepted) {
                 console.log('🎉 Driver accepted the ride!');
                 localStorage.removeItem('is_searching');
