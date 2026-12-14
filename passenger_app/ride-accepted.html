@@ -1137,11 +1137,6 @@ window.trackaRideApi = async function(action, payload = {}) {
                 // Get ride details
                 const { ride: rideData } = await window.trackaRideApi('get_ride', { rideId: currentRideId });
 
-                if (rideError) {
-                    console.error('❌ خطأ في جلب الرحلة:', rideError);
-                    throw new Error('لم يتم العثور على الرحلة');
-                }
-
                 // Pre-declare resData to satisfy static scoping analysis
                 let resData = null;
 
