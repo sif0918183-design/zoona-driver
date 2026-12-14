@@ -1,5 +1,5 @@
 // sw-passenger.js - Optimized Service Worker for Passenger App (v4)
-const CACHE_NAME = 'tarhal-passenger-v7';
+const CACHE_NAME = 'tarhal-passenger-v8';
 const ASSETS = [
     './',
     './index.html',
