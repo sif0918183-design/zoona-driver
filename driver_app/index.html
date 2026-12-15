@@ -1383,6 +1383,7 @@ window.trackaRideApi = async function(action, payload = {}) {
     let limoFundingRefreshTimer = null;
     let limoFundingClockTimer = null;
     let isDriverOnline = false;
+    let driverWorkMode = false;
     let foreverOnlineManager = null;
     let workModeDurationHours = 8;
     let currentFCMToken = null;
@@ -2439,6 +2440,13 @@ window.trackaRideApi = async function(action, payload = {}) {
             await updatePushSubscriptionOnLogin();
             initRealtime();
 
+            const isBanned = await checkDriverBanStatus();
+            if (!isBanned) {
+                setTimeout(() => {
+                    restoreDriverStatus();
+                }, 500);
+            }
+
             // Popup messages: independent, fail-safe, single fetch after fresh login.
             setTimeout(function () {
                 try { if (window.TrackaPopupMessages) window.TrackaPopupMessages.init('driver'); } catch (e) {}
@@ -2958,7 +2966,7 @@ window.trackaRideApi = async function(action, payload = {}) {
 
     // Logout
     async function logoutDriver() {
-        if (isDriverOnline) {
+        if (driverWorkMode || isDriverOnline) {
             await toggleDriverStatus();
         }
 
@@ -3159,9 +3167,7 @@ window.trackaRideApi = async function(action, payload = {}) {
         }
 
         async deactivate() {
-            if (!this.isActive) {
-                return true;
-            }
+            const wasActive = this.isActive;
 
             console.log(' Deactivating FOREVER ONLINE mode...');
             this.isActive = false;
@@ -3175,12 +3181,14 @@ window.trackaRideApi = async function(action, payload = {}) {
                 console.warn('⚠️ Could not set work mode false:', error.message || error);
             }
 
-            try {
-                await this.forceOfflineStatus();
-            } catch (error) {
-                console.warn('⚠️ Could not set offline status in DB');
+            if (wasActive) {
+                try {
+                    await this.forceOfflineStatus();
+                } catch (error) {
+                    console.warn('⚠️ Could not set offline status in DB');
+                }
             }
-            
+
             console.log(' FOREVER ONLINE mode DEACTIVATED');
             return true;
         }
@@ -3196,8 +3204,6 @@ window.trackaRideApi = async function(action, payload = {}) {
                 const now = new Date().toISOString();
 
                 const locationData = {
-                    is_online: false,
-                    is_available: false,
                     lat: lat,
                     lng: lng,
                     car_type: this.driver ? this.driver.car_type : null,
@@ -3510,6 +3516,21 @@ window.trackaRideApi = async function(action, payload = {}) {
         hint.style.color = isOnline ? '#047857' : '#64748b';
     }
 
+    function setWorkModeButtonState(enabled) {
+        driverWorkMode = enabled === true;
+        const toggleBtn = document.getElementById('toggle-online-btn');
+        if (!toggleBtn) return;
+
+        toggleBtn.innerHTML = enabled
+            ? '<i class="ph-bold ph-power"></i> متصل الآن'
+            : '<i class="ph-bold ph-power"></i> تفعيل وضع العمل';
+        toggleBtn.classList.toggle('btn-danger', enabled);
+        toggleBtn.classList.toggle('btn-driver', !enabled);
+        toggleBtn.style.background = enabled ? '#dc2626' : '';
+        toggleBtn.style.borderColor = enabled ? '#dc2626' : '';
+        toggleBtn.style.boxShadow = enabled ? '0 6px 20px rgba(239, 68, 68, 0.3)' : '';
+    }
+
     async function toggleDriverStatus() {
         if (!currentDriver) {
             showNotification('❌ يجب تسجيل الدخول أولاً', 'error');
@@ -3526,7 +3547,7 @@ window.trackaRideApi = async function(action, payload = {}) {
         const statusText = document.getElementById('driver-status-text');
         const toggleBtn = document.getElementById('toggle-online-btn');
 
-        if (!isDriverOnline) {
+        if (!driverWorkMode) {
             try {
                 const limoToken=localStorage.getItem('session_token')||localStorage.getItem('tarhal_session_token')||'';
                 const limoRes=await fetch('/api/travel-platform?module=limousine',{method:'POST',headers:{'Content-Type':'application/json','Authorization':limoToken?'Bearer '+limoToken:''},body:JSON.stringify({action:'get_active_contract'})});
@@ -3568,12 +3589,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                 
                 statusIndicator.className = 'status-indicator status-online';
                 statusText.textContent = 'متصل وجاهز';
-                toggleBtn.innerHTML = '<i class="ph-bold ph-power"></i> متصل الآن';
-                toggleBtn.classList.add('btn-danger');
-                toggleBtn.classList.remove('btn-driver');
-                toggleBtn.style.background = '#dc2626';
-                toggleBtn.style.borderColor = '#dc2626';
-                toggleBtn.style.boxShadow = '0 6px 20px rgba(239, 68, 68, 0.3)';
+                setWorkModeButtonState(true);
                 
                 isDriverOnline = true;
                 driverOnlineSince = new Date().toISOString();
@@ -3608,15 +3624,17 @@ window.trackaRideApi = async function(action, payload = {}) {
 
                 showNotification(errorMsg, 'error');
 
+                if (foreverOnlineManager) {
+                    try {
+                        await foreverOnlineManager.setWorkMode(false);
+                    } catch (cleanupError) {
+                        console.warn('⚠️ Could not revert work mode after failed activation:', cleanupError.message || cleanupError);
+                    }
+                }
                 isDriverOnline = false;
                 foreverOnlineManager = null;
                 updateWorkModeHint(false);
-                toggleBtn.innerHTML = '<i class="ph-bold ph-power"></i> تفعيل وضع العمل';
-                toggleBtn.classList.remove('btn-danger');
-                toggleBtn.classList.add('btn-driver');
-                toggleBtn.style.background = '';
-                toggleBtn.style.borderColor = '';
-                toggleBtn.style.boxShadow = '';
+                setWorkModeButtonState(false);
 
                 statusIndicator.className = 'status-indicator status-offline';
                 statusText.textContent = 'غير متصل';
@@ -3631,21 +3649,14 @@ window.trackaRideApi = async function(action, payload = {}) {
             toggleBtn.disabled = true;
             
             try {
-                if (foreverOnlineManager) {
-                    await foreverOnlineManager.deactivate();
-                    foreverOnlineManager = null;
-                }
-                
+                const manager = foreverOnlineManager || new ForeverOnlineManager(currentDriver);
+                await manager.deactivate();
+                foreverOnlineManager = null;
                 await forceDriverOfflineInDB();
                 
                 statusIndicator.className = 'status-indicator status-offline';
                 statusText.textContent = 'غير متصل';
-                toggleBtn.innerHTML = '<i class="ph-bold ph-power"></i> تفعيل وضع العمل';
-                toggleBtn.classList.remove('btn-danger');
-                toggleBtn.classList.add('btn-driver');
-                toggleBtn.style.background = '';
-                toggleBtn.style.borderColor = '';
-                toggleBtn.style.boxShadow = '';
+                setWorkModeButtonState(false);
                 
                 isDriverOnline = false;
                 updateWorkModeHint(false);
@@ -3745,13 +3756,7 @@ window.trackaRideApi = async function(action, payload = {}) {
             statusIndicator.style.background = '#dcfce7';
             statusIndicator.style.color = '#16a34a';
             statusText.textContent = 'متصل وجاهز';
-            toggleBtn.innerHTML = '<i class="ph-bold ph-power"></i> متصل الآن';
-            
-            toggleBtn.classList.add('btn-danger');
-            toggleBtn.classList.remove('btn-driver');
-            toggleBtn.style.background = '#dc2626';
-            toggleBtn.style.borderColor = '#dc2626';
-            toggleBtn.style.boxShadow = '0 6px 20px rgba(239, 68, 68, 0.3)';
+            setWorkModeButtonState(true);
             
             isDriverOnline = true;
             updateWorkModeHint(true);
@@ -3780,12 +3785,8 @@ window.trackaRideApi = async function(action, payload = {}) {
                     statusIndicatorOff.style.background = '#fee2e2';
                     statusIndicatorOff.style.color = '#dc2626';
                     statusTextOff.textContent = 'غير متصل';
-                    toggleBtnOff.innerHTML = '<i class="ph-bold ph-power"></i> تفعيل وضع العمل';
-                    toggleBtnOff.classList.remove('btn-danger');
-                    toggleBtnOff.classList.add('btn-driver');
-                    toggleBtnOff.style.background = '';
-                    toggleBtnOff.style.borderColor = '';
-                    toggleBtnOff.style.boxShadow = '';
+                    // Keep the switch red because the persisted work_mode is still true.
+                    setWorkModeButtonState(true);
                     
                     isDriverOnline = false;
                     updateWorkModeHint(false);
@@ -3795,6 +3796,7 @@ window.trackaRideApi = async function(action, payload = {}) {
             localStorage.removeItem('driver_forever_online');
             localStorage.removeItem('driver_online_since');
             localStorage.removeItem('driver_online_id');
+            setWorkModeButtonState(false);
             FlutterBridge.callHandler('driverWorkMode', { enabled: false });
         }
     }
@@ -3861,8 +3863,9 @@ window.trackaRideApi = async function(action, payload = {}) {
                     currentDriver.ban_reason = data.ban_reason;
                     localStorage.setItem('tarhal_driver', JSON.stringify(currentDriver));
 
-                    if (isDriverOnline) {
+                    if (driverWorkMode || isDriverOnline) {
                         isDriverOnline = false;
+                        driverWorkMode = false;
                         updateWorkModeHint(false);
                         if (foreverOnlineManager) {
                             await foreverOnlineManager.deactivate();
@@ -3905,7 +3908,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                         toggleBtn.disabled = false;
                         toggleBtn.style.opacity = '1';
                         toggleBtn.style.pointerEvents = 'auto';
-                        toggleBtn.innerHTML = '<i class="ph-bold ph-power"></i> تفعيل وضع العمل';
+                        setWorkModeButtonState(driverWorkMode);
                     }
                 }
             }
@@ -4245,6 +4248,8 @@ window.trackaRideApi = async function(action, payload = {}) {
         window.__limoForcedOfflineContractId=c.id;
         try{if(typeof foreverOnlineManager!=='undefined'&&foreverOnlineManager){await foreverOnlineManager.deactivate();foreverOnlineManager=null;}}catch(e){console.warn('Could not stop driver work mode for limousine contract:',e);}
         try{if(typeof isDriverOnline!=='undefined')isDriverOnline=false;}catch(e){}
+        try{if(typeof driverWorkMode!=='undefined')driverWorkMode=false;}catch(e){}
+        try{if(typeof setWorkModeButtonState==='function')setWorkModeButtonState(false);}catch(e){}
         localStorage.removeItem('driver_forever_online');localStorage.removeItem('driver_online_since');localStorage.removeItem('driver_online_id');
         const indicator=document.getElementById('driver-status-indicator'),statusText=document.getElementById('driver-status-text');
         if(indicator)indicator.className='status-indicator status-offline';

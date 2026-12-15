@@ -4,6 +4,7 @@ import { verifyToken } from './_token-utils.js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const DRIVER_LOCATION_FRESHNESS_MS = 24 * 60 * 60 * 1000;
 
 const tarhalDB = createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -119,7 +120,7 @@ export default async function handler(req, res) {
         }
 
         const lastSeenMs = location?.last_seen ? new Date(location.last_seen).getTime() : 0;
-        const hasFreshLocation = lastSeenMs >= Date.now() - 30 * 60 * 1000;
+        const hasFreshLocation = lastSeenMs >= Date.now() - DRIVER_LOCATION_FRESHNESS_MS;
         const workModeActive = driver.work_mode === true
             && driver.is_active === true
             && driver.is_approved !== false

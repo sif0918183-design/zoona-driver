@@ -619,6 +619,24 @@
                     </div>
                 </div>
 
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:0 0 18px;">
+                    <div class="stat-card" style="text-align:right;">
+                        <div class="stat-value" id="work-mode-on-count" style="color:#16a34a;">0</div>
+                        <div class="stat-label">سائقون في وضع العمل</div>
+                        <div id="work-mode-on-cities" style="font-size:14px;line-height:1.9;margin-top:10px;">جاري تحميل الإحصاءات...</div>
+                    </div>
+                    <div class="stat-card" style="text-align:right;">
+                        <div class="stat-value" id="work-mode-off-count" style="color:#dc2626;">0</div>
+                        <div class="stat-label">سائقون خارج وضع العمل</div>
+                        <div id="work-mode-off-cities" style="font-size:14px;line-height:1.9;margin-top:10px;">جاري تحميل الإحصاءات...</div>
+                    </div>
+                    <div class="stat-card" style="text-align:right;">
+                        <div class="stat-value" id="work-mode-fresh-count" style="color:#2563eb;">0</div>
+                        <div class="stat-label">آخر تحديث موقع أقل من 24 ساعة</div>
+                        <div id="work-mode-fresh-cities" style="font-size:14px;line-height:1.9;margin-top:10px;">جاري تحميل الإحصاءات...</div>
+                    </div>
+                </div>
+
                 <!-- Tabs -->
                 <div class="tabs">
                     <div class="tab active" onclick="switchTab('customers')">العملاء</div>
@@ -1043,6 +1061,7 @@
                 document.getElementById('total-earnings').textContent = res.stats.earnings.toLocaleString('en-US');
                 renderRegistrationCityStats('customer-city-stats', res.cityStats?.customers || []);
                 renderRegistrationCityStats('driver-city-stats', res.cityStats?.drivers || []);
+                renderDriverWorkModeStats(res.driverWorkModeStats);
                 document.getElementById('admin-whatsapp').value = res.adminWhatsapp;
 
                 // Load all data
@@ -1066,6 +1085,7 @@
                 document.getElementById('total-earnings').textContent = res.stats.earnings.toLocaleString('en-US');
                 renderRegistrationCityStats('customer-city-stats', res.cityStats?.customers || []);
                 renderRegistrationCityStats('driver-city-stats', res.cityStats?.drivers || []);
+                renderDriverWorkModeStats(res.driverWorkModeStats);
                 document.getElementById('admin-whatsapp').value = res.adminWhatsapp;
             } catch (error) {
                 console.error('Error loading stats:', error);
@@ -1081,12 +1101,12 @@
             });
         }
 
-        function renderRegistrationCityStats(elementId, items) {
+        function renderRegistrationCityStats(elementId, items, emptyText = 'لا توجد بيانات مدينة مسجلة بعد') {
             const container = document.getElementById(elementId);
             if (!container) return;
             container.replaceChildren();
             if (!items.length) {
-                container.textContent = 'لا توجد بيانات مدينة مسجلة بعد';
+                container.textContent = emptyText;
                 return;
             }
             items.forEach(item => {
@@ -1101,6 +1121,20 @@
                 row.append(city, count);
                 container.appendChild(row);
             });
+        }
+
+        function renderDriverWorkModeStats(stats) {
+            const data = stats || {};
+            const setCount = (id, value) => {
+                const element = document.getElementById(id);
+                if (element) element.textContent = Number(value || 0).toLocaleString('en-US');
+            };
+            setCount('work-mode-on-count', data.workModeOn);
+            setCount('work-mode-off-count', data.workModeOff);
+            setCount('work-mode-fresh-count', data.fresh24h);
+            renderRegistrationCityStats('work-mode-on-cities', data.cities?.workModeOn || [], 'لا يوجد سائقون في وضع العمل');
+            renderRegistrationCityStats('work-mode-off-cities', data.cities?.workModeOff || [], 'لا يوجد سائقون خارج وضع العمل');
+            renderRegistrationCityStats('work-mode-fresh-cities', data.cities?.fresh24h || [], 'لا يوجد تحديث موقع خلال 24 ساعة');
         }
 
         async function loadCustomers() {
