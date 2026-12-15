@@ -22,6 +22,7 @@ async function hasActiveLimousineContract(userId, role) {
 }
 
 const DEFAULT_WORK_MODE_HOURS = 8;
+const DRIVER_LOCATION_FRESHNESS_MS = 24 * 60 * 60 * 1000;
 
 async function getWorkModeDurationHours() {
     const { data } = await supabase.from('system_settings')
@@ -622,7 +623,7 @@ export default async function handler(req, res) {
                 .maybeSingle();
 
             const acceptLastSeen = acceptLocation?.last_seen ? new Date(acceptLocation.last_seen).getTime() : 0;
-            if (!acceptLocation || acceptLastSeen < Date.now() - 30 * 60 * 1000) {
+            if (!acceptLocation || acceptLastSeen < Date.now() - DRIVER_LOCATION_FRESHNESS_MS) {
                 return res.status(403).json({ success: false, error: 'موقعك غير محدّث. افتح التطبيق وحدّث الموقع ثم حاول مرة أخرى.' });
             }
 

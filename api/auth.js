@@ -271,6 +271,7 @@ export default async function handler(req, res) {
                         is_approved: false,
                         balance: 0,
                         is_active: false,
+                        work_mode: true,
                         created_at: new Date().toISOString()
                     }])
                     .select()

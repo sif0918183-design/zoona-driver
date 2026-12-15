@@ -252,6 +252,37 @@ export default async function handler(req, res) {
                 .from('drivers')
                 .select('*', { count: 'exact', head: true });
 
+            async function fetchAllRows(table, select, orderColumn = 'id') {
+                const rows = [];
+                let offset = 0;
+                const pageSize = 1000;
+                while (true) {
+                    const { data, error } = await supabase
+                        .from(table)
+                        .select(select)
+                        .order(orderColumn, { ascending: true })
+                        .range(offset, offset + pageSize - 1);
+                    if (error) throw error;
+                    const page = data || [];
+                    rows.push(...page);
+                    if (page.length < pageSize) break;
+                    offset += pageSize;
+                }
+                return rows;
+            }
+
+            function addCityCount(counts, city) {
+                if (!city) return;
+                const key = city.toLocaleLowerCase();
+                const current = counts.get(key) || { city, count: 0 };
+                current.count += 1;
+                counts.set(key, current);
+            }
+
+            function cityCountsToArray(counts) {
+                return Array.from(counts.values()).sort((x, y) => y.count - x.count || x.city.localeCompare(y.city, 'ar'));
+            }
+
             async function countRegistrationsByCity(table) {
                 const counts = new Map();
                 let offset = 0;
@@ -266,23 +297,67 @@ export default async function handler(req, res) {
                     if (error) throw error;
                     const rows = data || [];
                     for (const row of rows) {
-                        const city = String(row.residence_city || '').trim();
-                        if (!city) continue;
-                        const key = city.toLocaleLowerCase();
-                        const current = counts.get(key) || { city, count: 0 };
-                        current.count += 1;
-                        counts.set(key, current);
+                        addCityCount(counts, String(row.residence_city || '').trim());
                     }
                     if (rows.length < pageSize) break;
                     offset += pageSize;
                 }
-                return Array.from(counts.values()).sort((x, y) => y.count - x.count || x.city.localeCompare(y.city, 'ar'));
+                return cityCountsToArray(counts);
             }
 
-            const [customerCityStats, driverCityStats] = await Promise.all([
+            const [customerCityStats, driverRows, locationRows] = await Promise.all([
                 countRegistrationsByCity('customers'),
-                countRegistrationsByCity('drivers')
+                fetchAllRows('drivers', 'id, residence_city, work_mode'),
+                fetchAllRows('driver_locations', 'id, driver_id, last_seen')
             ]);
+
+            const driverCityCounts = new Map();
+            const workModeOnCities = new Map();
+            const workModeOffCities = new Map();
+            const fresh24hCities = new Map();
+            const latestLocationByDriver = new Map();
+            const freshCutoff = Date.now() - 24 * 60 * 60 * 1000;
+            let workModeOn = 0;
+            let workModeOff = 0;
+            let fresh24h = 0;
+
+            for (const location of locationRows) {
+                const lastSeen = location.last_seen ? new Date(location.last_seen).getTime() : 0;
+                if (lastSeen > (latestLocationByDriver.get(location.driver_id) || 0)) {
+                    latestLocationByDriver.set(location.driver_id, lastSeen);
+                }
+            }
+
+            for (const driver of driverRows) {
+                const city = String(driver.residence_city || '').trim();
+                if (city) addCityCount(driverCityCounts, city);
+                const cityLabel = city || 'غير محدد';
+
+                if (driver.work_mode === true) {
+                    workModeOn += 1;
+                    addCityCount(workModeOnCities, cityLabel);
+                } else {
+                    workModeOff += 1;
+                    addCityCount(workModeOffCities, cityLabel);
+                }
+
+                if ((latestLocationByDriver.get(driver.id) || 0) >= freshCutoff) {
+                    fresh24h += 1;
+                    addCityCount(fresh24hCities, cityLabel);
+                }
+            }
+
+            const driverCityStats = cityCountsToArray(driverCityCounts);
+            const driverWorkModeStats = {
+                workModeOn,
+                workModeOff,
+                fresh24h,
+                cities: {
+                    workModeOn: cityCountsToArray(workModeOnCities),
+                    workModeOff: cityCountsToArray(workModeOffCities),
+                    fresh24h: cityCountsToArray(fresh24hCities)
+                }
+            };
 
             const { count: activeRidesCount } = await supabase
                 .from('rides')
@@ -311,6 +386,7 @@ export default async function handler(req, res) {
                     earnings: totalEarnings
                 },
                 cityStats: { customers: customerCityStats, drivers: driverCityStats },
+                driverWorkModeStats,
                 adminWhatsapp: adminWhatsappData ? adminWhatsappData.value : '249100979529'
             });
         }
@@ -925,6 +1001,7 @@ export default async function handler(req, res) {
                     balance: parseInt(initialBalance) || 15000,
                     status: 'OFFLINE',
                     is_active: true,
+                    work_mode: true,
                     created_at: new Date().toISOString()
                 }]);
 
