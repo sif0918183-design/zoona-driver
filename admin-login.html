@@ -189,6 +189,74 @@
             }
         }
 
+        .stats-grid.stats-grid-five {
+            grid-template-columns: repeat(2, 1fr);
+            margin-bottom: 18px;
+        }
+
+        @media (min-width: 768px) {
+            .stats-grid.stats-grid-five {
+                grid-template-columns: repeat(3, 1fr);
+            }
+        }
+
+        @media (min-width: 1100px) {
+            .stats-grid.stats-grid-five {
+                grid-template-columns: repeat(5, 1fr);
+            }
+        }
+
+        .stat-card-button {
+            width: 100%;
+            font-family: inherit;
+            color: inherit;
+            cursor: pointer;
+            appearance: none;
+        }
+
+        .stat-card-button:focus-visible {
+            outline: 3px solid var(--primary);
+            outline-offset: 2px;
+        }
+
+        .stat-card-button .stat-label {
+            min-height: 36px;
+        }
+
+        .stat-card-action {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            margin-top: 12px;
+            color: var(--primary);
+            font-size: 13px;
+            font-weight: 700;
+        }
+
+        .stats-detail-summary {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            background: var(--light);
+            border-radius: var(--radius);
+            padding: 12px 14px;
+            margin-bottom: 16px;
+            color: var(--gray);
+            font-size: 14px;
+        }
+
+        .stats-detail-summary strong {
+            color: var(--primary);
+            font-size: 20px;
+        }
+
+        .stats-detail-list {
+            max-height: 55vh;
+            overflow-y: auto;
+            padding-inline-end: 4px;
+        }
+
         .stat-card {
             background: var(--light);
             border-radius: var(--radius);
@@ -608,33 +676,51 @@
                     </div>
                 </div>
 
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:0 0 18px;">
-                    <div class="stat-card" style="text-align:right;">
-                        <div class="stat-label" style="margin-bottom:10px;">العملاء المسجلون حسب المدينة</div>
-                        <div id="customer-city-stats" style="font-size:14px;line-height:1.9;">جاري تحميل الإحصاءات...</div>
-                    </div>
-                    <div class="stat-card" style="text-align:right;">
-                        <div class="stat-label" style="margin-bottom:10px;">السائقون المسجلون حسب المدينة</div>
-                        <div id="driver-city-stats" style="font-size:14px;line-height:1.9;">جاري تحميل الإحصاءات...</div>
-                    </div>
-                </div>
+                <div class="stats-grid stats-grid-five">
+                    <button type="button" class="stat-card stat-card-button" onclick="openStatsDetails('customers-city')">
+                        <div class="stat-value" id="customer-city-count">0</div>
+                        <div class="stat-label">العملاء المسجلون حسب المدينة</div>
+                        <span class="stat-card-action">
+                            <ion-icon name="list-outline"></ion-icon>
+                            عرض التفاصيل
+                        </span>
+                    </button>
 
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:0 0 18px;">
-                    <div class="stat-card" style="text-align:right;">
+                    <button type="button" class="stat-card stat-card-button" onclick="openStatsDetails('drivers-city')">
+                        <div class="stat-value" id="driver-city-count">0</div>
+                        <div class="stat-label">السائقون المسجلون حسب المدينة</div>
+                        <span class="stat-card-action">
+                            <ion-icon name="list-outline"></ion-icon>
+                            عرض التفاصيل
+                        </span>
+                    </button>
+
+                    <button type="button" class="stat-card stat-card-button" onclick="openStatsDetails('work-mode-on')">
                         <div class="stat-value" id="work-mode-on-count" style="color:#16a34a;">0</div>
                         <div class="stat-label">سائقون في وضع العمل</div>
-                        <div id="work-mode-on-cities" style="font-size:14px;line-height:1.9;margin-top:10px;">جاري تحميل الإحصاءات...</div>
-                    </div>
-                    <div class="stat-card" style="text-align:right;">
+                        <span class="stat-card-action">
+                            <ion-icon name="list-outline"></ion-icon>
+                            عرض التفاصيل
+                        </span>
+                    </button>
+
+                    <button type="button" class="stat-card stat-card-button" onclick="openStatsDetails('work-mode-off')">
                         <div class="stat-value" id="work-mode-off-count" style="color:#dc2626;">0</div>
                         <div class="stat-label">سائقون خارج وضع العمل</div>
-                        <div id="work-mode-off-cities" style="font-size:14px;line-height:1.9;margin-top:10px;">جاري تحميل الإحصاءات...</div>
-                    </div>
-                    <div class="stat-card" style="text-align:right;">
+                        <span class="stat-card-action">
+                            <ion-icon name="list-outline"></ion-icon>
+                            عرض التفاصيل
+                        </span>
+                    </button>
+
+                    <button type="button" class="stat-card stat-card-button" onclick="openStatsDetails('work-mode-fresh')">
                         <div class="stat-value" id="work-mode-fresh-count" style="color:#2563eb;">0</div>
                         <div class="stat-label">آخر تحديث موقع أقل من 24 ساعة</div>
-                        <div id="work-mode-fresh-cities" style="font-size:14px;line-height:1.9;margin-top:10px;">جاري تحميل الإحصاءات...</div>
-                    </div>
+                        <span class="stat-card-action">
+                            <ion-icon name="list-outline"></ion-icon>
+                            عرض التفاصيل
+                        </span>
+                    </button>
                 </div>
 
                 <!-- Tabs -->
@@ -771,9 +857,14 @@
                         </h3>
 
                         <div class="form-group">
-                            <label class="form-label">تغيير كلمة مرور الموظفين</label>
+                            <label class="form-label">تغيير كلمة مرور الإدارة</label>
                             <input type="password" id="new-staff-password" class="form-input"
-                                   placeholder="كلمة المرور الجديدة">
+                                   placeholder="كلمة المرور الجديدة" autocomplete="new-password">
+                            <input type="password" id="new-staff-password-confirm" class="form-input mt-1"
+                                   placeholder="تأكيد كلمة المرور الجديدة" autocomplete="new-password">
+                            <small style="color: var(--gray); font-size: 12px; display: block; margin-top: 8px;">
+                                كلمة المرور تُستخدم لدخول جميع موظفي الإدارة. الحد الأدنى 4 أحرف.
+                            </small>
                             <button class="btn btn-secondary mt-1" onclick="changeStaffPassword()">
                                 <ion-icon name="key-outline"></ion-icon>
                                 تحديث كلمة المرور
@@ -925,6 +1016,30 @@
         </div>
     </div>
 
+    <!-- Stats Details Modal -->
+    <div id="stats-details-modal" class="modal-overlay hidden" onclick="if (event.target === this) closeModal('stats-details-modal')">
+        <div class="modal">
+            <div class="modal-header">
+                <h2 class="modal-title">
+                    <ion-icon id="stats-details-icon" name="stats-chart-outline"></ion-icon>
+                    <span id="stats-details-title">تفاصيل الإحصائية</span>
+                </h2>
+            </div>
+
+            <div class="stats-detail-summary">
+                <span>الإجمالي</span>
+                <strong id="stats-details-total">0</strong>
+            </div>
+
+            <div id="stats-details-content" class="stats-detail-list"></div>
+
+            <button class="btn btn-outline mt-2" onclick="closeModal('stats-details-modal')">
+                <ion-icon name="close-outline"></ion-icon>
+                إغلاق
+            </button>
+        </div>
+    </div>
+
     <!-- Add Balance Modal -->
     <div id="add-balance-modal" class="modal-overlay hidden">
         <div class="modal">
@@ -976,6 +1091,14 @@
         let allDrivers = [];
         let allInstantVehicles = [];
         let allDriverVehicleTypes = [];
+        let latestDashboardStats = { customers: 0, drivers: 0 };
+        let latestCityStats = { customers: [], drivers: [] };
+        let latestDriverWorkModeStats = {
+            workModeOn: 0,
+            workModeOff: 0,
+            fresh24h: 0,
+            cities: { workModeOn: [], workModeOff: [], fresh24h: [] }
+        };
 
         // --- Secure API Helper ---
         async function callAdminAPI(action, params = {}) {
@@ -1054,15 +1177,7 @@
                 document.getElementById('login-screen').classList.add('hidden');
                 document.getElementById('dashboard').classList.remove('hidden');
 
-                // Set dashboard counters
-                document.getElementById('total-customers').textContent = res.stats.customers;
-                document.getElementById('total-drivers').textContent = res.stats.drivers;
-                document.getElementById('active-rides').textContent = res.stats.activeRides;
-                document.getElementById('total-earnings').textContent = res.stats.earnings.toLocaleString('en-US');
-                renderRegistrationCityStats('customer-city-stats', res.cityStats?.customers || []);
-                renderRegistrationCityStats('driver-city-stats', res.cityStats?.drivers || []);
-                renderDriverWorkModeStats(res.driverWorkModeStats);
-                document.getElementById('admin-whatsapp').value = res.adminWhatsapp;
+                applyDashboardStats(res);
 
                 // Load all data
                 loadInstantVehicles();
@@ -1079,17 +1194,123 @@
         async function loadDashboardStats() {
             try {
                 const res = await callAdminAPI('get_stats');
-                document.getElementById('total-customers').textContent = res.stats.customers;
-                document.getElementById('total-drivers').textContent = res.stats.drivers;
-                document.getElementById('active-rides').textContent = res.stats.activeRides;
-                document.getElementById('total-earnings').textContent = res.stats.earnings.toLocaleString('en-US');
-                renderRegistrationCityStats('customer-city-stats', res.cityStats?.customers || []);
-                renderRegistrationCityStats('driver-city-stats', res.cityStats?.drivers || []);
-                renderDriverWorkModeStats(res.driverWorkModeStats);
-                document.getElementById('admin-whatsapp').value = res.adminWhatsapp;
+                applyDashboardStats(res);
             } catch (error) {
                 console.error('Error loading stats:', error);
             }
+        }
+
+        function setStatCount(elementId, value) {
+            const element = document.getElementById(elementId);
+            if (element) element.textContent = Number(value || 0).toLocaleString('en-US');
+        }
+
+        function applyDashboardStats(res) {
+            const stats = res?.stats || {};
+            const cityStats = res?.cityStats || {};
+            const workModeStats = res?.driverWorkModeStats || {};
+
+            latestDashboardStats = {
+                customers: Number(stats.customers || 0),
+                drivers: Number(stats.drivers || 0)
+            };
+            latestCityStats = {
+                customers: Array.isArray(cityStats.customers) ? cityStats.customers : [],
+                drivers: Array.isArray(cityStats.drivers) ? cityStats.drivers : []
+            };
+            latestDriverWorkModeStats = {
+                workModeOn: Number(workModeStats.workModeOn || 0),
+                workModeOff: Number(workModeStats.workModeOff || 0),
+                fresh24h: Number(workModeStats.fresh24h || 0),
+                cities: {
+                    workModeOn: Array.isArray(workModeStats.cities?.workModeOn) ? workModeStats.cities.workModeOn : [],
+                    workModeOff: Array.isArray(workModeStats.cities?.workModeOff) ? workModeStats.cities.workModeOff : [],
+                    fresh24h: Array.isArray(workModeStats.cities?.fresh24h) ? workModeStats.cities.fresh24h : []
+                }
+            };
+
+            document.getElementById('total-customers').textContent = latestDashboardStats.customers.toLocaleString('en-US');
+            document.getElementById('total-drivers').textContent = latestDashboardStats.drivers.toLocaleString('en-US');
+            document.getElementById('active-rides').textContent = Number(stats.activeRides || 0).toLocaleString('en-US');
+            document.getElementById('total-earnings').textContent = Number(stats.earnings || 0).toLocaleString('en-US');
+            setStatCount('customer-city-count', latestDashboardStats.customers);
+            setStatCount('driver-city-count', latestDashboardStats.drivers);
+            renderDriverWorkModeStats(latestDriverWorkModeStats);
+
+            if (res?.adminWhatsapp) {
+                document.getElementById('admin-whatsapp').value = res.adminWhatsapp;
+            }
+        }
+
+        function openStatsDetails(kind) {
+            const configs = {
+                'customers-city': {
+                    title: 'العملاء المسجلون حسب المدينة',
+                    icon: 'people-outline',
+                    total: latestDashboardStats.customers,
+                    unit: 'عميل',
+                    items: latestCityStats.customers,
+                    includeUnspecified: true,
+                    emptyText: 'لا توجد بيانات مدينة مسجلة بعد'
+                },
+                'drivers-city': {
+                    title: 'السائقون المسجلون حسب المدينة',
+                    icon: 'car-sport-outline',
+                    total: latestDashboardStats.drivers,
+                    unit: 'سائق',
+                    items: latestCityStats.drivers,
+                    includeUnspecified: true,
+                    emptyText: 'لا توجد بيانات مدينة مسجلة بعد'
+                },
+                'work-mode-on': {
+                    title: 'سائقون في وضع العمل',
+                    icon: 'radio-button-on-outline',
+                    total: latestDriverWorkModeStats.workModeOn,
+                    unit: 'سائق',
+                    items: latestDriverWorkModeStats.cities.workModeOn,
+                    emptyText: 'لا يوجد سائقون في وضع العمل'
+                },
+                'work-mode-off': {
+                    title: 'سائقون خارج وضع العمل',
+                    icon: 'radio-button-off-outline',
+                    total: latestDriverWorkModeStats.workModeOff,
+                    unit: 'سائق',
+                    items: latestDriverWorkModeStats.cities.workModeOff,
+                    emptyText: 'لا يوجد سائقون خارج وضع العمل'
+                },
+                'work-mode-fresh': {
+                    title: 'آخر تحديث موقع أقل من 24 ساعة',
+                    icon: 'time-outline',
+                    total: latestDriverWorkModeStats.fresh24h,
+                    unit: 'سائق',
+                    items: latestDriverWorkModeStats.cities.fresh24h,
+                    emptyText: 'لا يوجد تحديث موقع خلال 24 ساعة'
+                }
+            };
+
+            const config = configs[kind];
+            if (!config) return;
+
+            const total = Number(config.total || 0);
+            const items = (config.items || []).map(item => ({
+                city: String(item?.city || 'غير محدد').trim() || 'غير محدد',
+                count: Number(item?.count || 0)
+            }));
+
+            if (config.includeUnspecified) {
+                const cityTotal = items.reduce((sum, item) => sum + item.count, 0);
+                const unspecified = Math.max(0, total - cityTotal);
+                if (unspecified > 0) {
+                    items.push({ city: 'غير محدد', count: unspecified });
+                }
+            }
+
+            document.getElementById('stats-details-icon').setAttribute('name', config.icon);
+            document.getElementById('stats-details-title').textContent = config.title;
+            document.getElementById('stats-details-total').textContent =
+                `${total.toLocaleString('en-US')} ${config.unit}`;
+            renderRegistrationCityStats('stats-details-content', items, config.emptyText);
+            openModal('stats-details-modal');
         }
 
         function escapeAdminHtml(value) {
@@ -1114,8 +1335,10 @@
                 row.style.display = 'flex';
                 row.style.justifyContent = 'space-between';
                 row.style.gap = '12px';
+                row.style.padding = '8px 0';
+                row.style.borderBottom = '1px solid var(--gray-light)';
                 const city = document.createElement('span');
-                city.textContent = item.city;
+                city.textContent = item.city || 'غير محدد';
                 const count = document.createElement('strong');
                 count.textContent = Number(item.count || 0).toLocaleString('en-US');
                 row.append(city, count);
@@ -1125,16 +1348,9 @@
 
         function renderDriverWorkModeStats(stats) {
             const data = stats || {};
-            const setCount = (id, value) => {
-                const element = document.getElementById(id);
-                if (element) element.textContent = Number(value || 0).toLocaleString('en-US');
-            };
-            setCount('work-mode-on-count', data.workModeOn);
-            setCount('work-mode-off-count', data.workModeOff);
-            setCount('work-mode-fresh-count', data.fresh24h);
-            renderRegistrationCityStats('work-mode-on-cities', data.cities?.workModeOn || [], 'لا يوجد سائقون في وضع العمل');
-            renderRegistrationCityStats('work-mode-off-cities', data.cities?.workModeOff || [], 'لا يوجد سائقون خارج وضع العمل');
-            renderRegistrationCityStats('work-mode-fresh-cities', data.cities?.fresh24h || [], 'لا يوجد تحديث موقع خلال 24 ساعة');
+            setStatCount('work-mode-on-count', data.workModeOn);
+            setStatCount('work-mode-off-count', data.workModeOff);
+            setStatCount('work-mode-fresh-count', data.fresh24h);
         }
 
         async function loadCustomers() {
@@ -2047,25 +2263,28 @@
         // --- Settings Functions ---
         async function changeStaffPassword() {
             const newPassword = document.getElementById('new-staff-password').value;
+            const confirmPassword = document.getElementById('new-staff-password-confirm').value;
 
             if (!newPassword || newPassword.length < 4) {
                 showNotification('الرجاء إدخال كلمة مرور قوية (4 أحرف على الأقل)', 'error');
                 return;
             }
 
-            if (!confirm('هل أنت متأكد من تغيير كلمة مرور الموظفين؟ هذا سيؤثر على جميع المستخدمين.')) {
+            if (newPassword !== confirmPassword) {
+                showNotification('كلمتا المرور غير متطابقتين', 'error');
+                return;
+            }
+
+            if (!confirm('هل أنت متأكد من تغيير كلمة مرور الإدارة؟ هذا سيؤثر على جميع المستخدمين.')) {
                 return;
             }
 
             try {
                 await callAdminAPI('update_passcode', { newPasscode: newPassword });
-                showNotification('تم تحديث كلمة مرور الموظفين بنجاح', 'success');
+                showNotification('تم تحديث كلمة مرور الإدارة بنجاح. يمكنك استخدامها في تسجيل الدخول القادم.', 'success');
                 document.getElementById('new-staff-password').value = '';
-
-                // Force re-login with the new token
-                const token = btoa(Date.now() + ':' + newPassword);
-                localStorage.setItem('tarhal_admin_token', token);
-
+                document.getElementById('new-staff-password-confirm').value = '';
+                // Keep the current signed admin token; changing the passcode does not invalidate it.
             } catch (error) {
                 console.error('Error changing staff password:', error);
                 showNotification('حدث خطأ أثناء تحديث كلمة المرور: ' + error.message, 'error');
@@ -2382,6 +2601,8 @@
             document.getElementById('dashboard').classList.add('hidden');
             document.getElementById('login-screen').classList.remove('hidden');
             document.getElementById('admin-password').value = '';
+            document.getElementById('new-staff-password').value = '';
+            document.getElementById('new-staff-password-confirm').value = '';
             showNotification('تم تسجيل الخروج بنجاح', 'success');
         }
     </script>
