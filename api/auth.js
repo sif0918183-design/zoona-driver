@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import bcrypt from 'bcryptjs';
-import { generateToken, verifyToken } from './_token-utils.js';
+import { generateToken, verifyToken, SESSION_TTL_MS } from './_token-utils.js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -397,6 +397,98 @@ export default async function handler(req, res) {
             }
 
             return res.status(200).json({ success: true, message: 'تم حذف حسابك وجميع بياناتك بنجاح من تراكا' });
+        }
+
+        // --- SESSION CHECK + SLIDING RENEWAL ---
+        // يستخدمها التطبيق عند كل فتح للتأكد من أن الجلسة ما زالت صالحة،
+        // وتجديد صلاحيتها تلقائياً حتى لا تنتهي جلسة المستخدم بعد فترة قصيرة.
+        if (action === 'session') {
+            let session;
+            try {
+                session = verifyToken(req);
+            } catch (e) {
+                return res.status(401).json({
+                    success: false,
+                    code: 'session_expired',
+                    error: 'انتهت صلاحية الجلسة، يرجى تسجيل الدخول من جديد'
+                });
+            }
+
+            if (session.role !== 'passenger' && session.role !== 'driver') {
+                return res.status(403).json({ success: false, code: 'forbidden', error: 'نوع الجلسة غير مدعوم في هذا المسار' });
+            }
+
+            const table = session.role === 'driver' ? 'drivers' : 'customers';
+            const { data: account, error: accountError } = await supabase
+                .from(table)
+                .select('*')
+                .eq('id', session.id)
+                .maybeSingle();
+
+            if (accountError) throw accountError;
+
+            if (!account) {
+                return res.status(401).json({
+                    success: false,
+                    code: 'account_missing',
+                    error: 'لم يعد هذا الحساب موجوداً، يرجى تسجيل الدخول من جديد'
+                });
+            }
+
+            if (session.role === 'driver') {
+                if (account.is_approved === false) {
+                    return res.status(403).json({
+                        success: false,
+                        code: 'account_inactive',
+                        error: 'تم تسجيل بياناتك بنجاح، لكن حسابك غير مفعّل بعد من قبل الإدارة'
+                    });
+                }
+                if (!account.is_active) {
+                    return res.status(403).json({ success: false, code: 'account_inactive', error: 'الحساب غير مفعل من قبل الإدارة' });
+                }
+                if (account.is_banned && account.ban_until && new Date(account.ban_until) > new Date()) {
+                    return res.status(403).json({
+                        success: false,
+                        code: 'account_banned',
+                        error: `🚫 حسابك محظور حتى ${new Date(account.ban_until).toLocaleDateString('ar-EG')}`
+                    });
+                }
+            } else if (account.is_verified === false) {
+                return res.status(403).json({
+                    success: false,
+                    code: 'account_inactive',
+                    error: 'حسابك غير مفعل. يرجى إكمال التحقق من رقم الهاتف لتفعيل الحساب.'
+                });
+            }
+
+            const sessionToken = generateToken({ id: session.id, role: session.role });
+
+            const safeUser = session.role === 'driver'
+                ? {
+                    ...account,
+                    id: account.id,
+                    name: account.full_name,
+                    phone: account.whatsapp_number,
+                    type: 'driver',
+                    is_verified: account.is_active,
+                    is_active: account.is_active
+                }
+                : {
+                    ...account,
+                    id: account.id,
+                    name: account.full_name,
+                    phone: account.phone,
+                    type: 'passenger',
+                    is_verified: account.is_verified
+                };
+            delete safeUser.password;
+
+            return res.status(200).json({
+                success: true,
+                user: safeUser,
+                token: sessionToken,
+                expiresAt: Date.now() + SESSION_TTL_MS
+            });
         }
 
         // --- LOGIN PASSENGER / DRIVER ---

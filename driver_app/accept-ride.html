@@ -11,6 +11,7 @@
     <script nomodule src="https://unpkg.com/ionicons@7.1.0/dist/ionicons/ionicons.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="/api/supabase-config"></script>
+    <script src="../shared/session-guard.js"></script>
 
     <link rel="stylesheet" href="../shared/theme.css">
 
@@ -309,6 +310,9 @@ window.trackaRideApi = async function(action, payload = {}) {
         // ✅ تحميل الصفحة
         // ============================================
         document.addEventListener('DOMContentLoaded', function() {
+            // إن انتهت الجلسة نعيد السائق لواجهة تسجيل الدخول بدل عرض واجهة معطلة
+            if (window.TrackaSession && !TrackaSession.guardPage('driver', { redirectUrl: 'index.html' })) return;
+
             console.log('📄 DOM loaded - accept-ride.html');
 
             if (localStorage.getItem('driver_forever_online') !== 'true') {

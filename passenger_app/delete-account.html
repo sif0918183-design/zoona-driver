@@ -10,6 +10,7 @@
 
     <!-- Phosphor Icons -->
     <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <script src="../shared/session-guard.js"></script>
 
     <style>
         :root {
@@ -185,7 +186,8 @@
         async function confirmDelete() {
             // Retrieve session token
             const sessionToken = localStorage.getItem('tarhal_session_token') || localStorage.getItem('session_token');
-            if (!sessionToken) {
+            const sessionState = window.TrackaSession ? TrackaSession.inspect('passenger') : null;
+            if (!sessionToken || (sessionState && !sessionState.usable)) {
                 alert('عذراً، لم يتم العثور على جلسة عمل صالحة. يرجى تسجيل الدخول أولاً.');
                 window.location.href = 'index.html';
                 return;

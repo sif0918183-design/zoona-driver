@@ -8,6 +8,13 @@ import crypto from 'crypto';
 const ALLOWED_ROLES = ['passenger', 'driver', 'admin'];
 
 /**
+ * مدة صلاحية الجلسة الافتراضية: سنة كاملة.
+ * الجلسة تُجدَّد تلقائياً (Sliding Session) عند كل فتح للتطبيق عبر action=session،
+ * لذلك تبقى الجلسة محفوظة عملياً ما دام المستخدم يستخدم التطبيق.
+ */
+export const SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+
+/**
  * استرجاع المفتاح السري المخصص من البيئة.
  * وفق الشرط الأمني الصارم: لا يتم استخدام قيمة افتراضية أو مفتاح ثابت في الكود إطلاقاً.
  */
@@ -22,10 +29,10 @@ function getSecretKey() {
 /**
  * إصدار توكن موقع تشفيرياً باستخدام HMAC-SHA256
  * @param {Object} payload يحتوي على id و role والخصائص الإضافية
- * @param {number} expiresInMs مدة الصلاحية بالمللي ثانية (افتراضياً 7 أيام)
+ * @param {number} expiresInMs مدة الصلاحية بالمللي ثانية (افتراضياً سنة كاملة)
  * @returns {string} التوكن الموقع بصيغة <payload_base64url>.<signature_base64url>
  */
-export function generateToken(payload, expiresInMs = 7 * 24 * 60 * 60 * 1000) {
+export function generateToken(payload, expiresInMs = SESSION_TTL_MS) {
     if (!payload || typeof payload !== 'object') {
         throw new Error('بيانات الجلسة (payload) غير صالحة');
     }

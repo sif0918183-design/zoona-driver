@@ -14,6 +14,7 @@
     <!-- Supabase JS -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="/api/supabase-config"></script>
+    <script src="../shared/session-guard.js"></script>
 
     <style>
         :root {
@@ -374,6 +375,9 @@ window.trackaRideApi = async function(action, payload = {}) {
         // التهيئة عند تحميل الصفحة
         // ==============================================
         document.addEventListener('DOMContentLoaded', async function() {
+            // إن انتهت الجلسة نعيد الراكب لواجهة تسجيل الدخول بدل عرض واجهة معطلة
+            if (window.TrackaSession && !TrackaSession.guardPage('passenger', { redirectUrl: 'index.html' })) return;
+
             console.log('🚀 تم تحميل صفحة تتبع الرحلة');
             
             await initSupabaseAdmin();

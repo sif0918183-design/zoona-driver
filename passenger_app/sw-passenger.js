@@ -1,11 +1,12 @@
 // sw-passenger.js - Optimized Service Worker for Passenger App (v4)
-const CACHE_NAME = 'tarhal-passenger-v8';
+const CACHE_NAME = 'tarhal-passenger-v9';
 const ASSETS = [
     './',
     './index.html',
     './manifest.json',
     '../shared/supabase-config.js',
     '../shared/notification-utils.js',
+    '../shared/session-guard.js',
     '../shared/pwa-updater.js'
 ];
 
@@ -128,6 +129,23 @@ self.addEventListener('push', (event) => {
         }
     } catch (e) {
         data = { title: 'تحديث جديد 🚘', body: event.data.text() };
+    }
+
+    // الإشعارات العامة من لوحة الإدارة: وسم مستقل حتى لا تستبدل تحديثات الرحلات.
+    // مسار إشعارات الرحلات أدناه لم يتغير إطلاقاً.
+    const broadcast = (data.data && typeof data.data === 'object') ? data.data : {};
+    if (data.broadcast === true || data.broadcast === 'true'
+        || broadcast.broadcast === true || broadcast.broadcast === 'true') {
+        event.waitUntil(self.registration.showNotification(broadcast.title || data.title || 'إشعار من إدارة تراكا', {
+            body: broadcast.body || data.body || 'لديك إشعار جديد من إدارة تراكا',
+            icon: '../assets/branding/icon-192x192.png',
+            badge: '../assets/branding/icon-72x72.png',
+            data: './index.html',
+            tag: 'general-notice',
+            renotify: false,
+            silent: false
+        }));
+        return;
     }
 
     const title = data.title || 'تحديث لرحلتك 🚘';

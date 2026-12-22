@@ -31,6 +31,7 @@
     <script src="../shared/notification-utils.js"></script>
     <script src="../sound-manager.js"></script>
     <script src="../shared/popup-display.js"></script>
+    <script src="../shared/session-guard.js"></script>
 
     <style>
         /* الأنماط الأساسية */
@@ -1741,16 +1742,18 @@ window.trackaRideApi = async function(action, payload = {}) {
 
     let locationUpdateInterval = null;
     let balancePollingInterval = null;
+    let driverRealtimeChannel = null;
 
     // Initialize
     document.addEventListener('DOMContentLoaded', async function() {
         console.log(' تطبيق تراكا للنقل للسائقين');
         
         // Fail-safe splash screen hide
-        setTimeout(() => {
+        const hideSplash = () => {
             const splash = document.getElementById('splash-screen');
             if (splash) splash.classList.add('hide');
-        }, 1200);
+        };
+        setTimeout(hideSplash, 8000);
 
         try {
             await FlutterBridge.waitForStorage();
@@ -1758,10 +1761,11 @@ window.trackaRideApi = async function(action, payload = {}) {
             console.warn('FlutterBridge.waitForStorage error:', e);
         }
         
-        // Gatekeeper
+        // Gatekeeper: لا يتم فحص الرحلة النشطة إلا إذا كانت الجلسة صالحة محلياً
         const driverDataStr = localStorage.getItem('tarhal_driver');
-        
-        if (driverDataStr) {
+        const sessionState = window.TrackaSession ? TrackaSession.inspect('driver') : null;
+
+        if (driverDataStr && (!sessionState || sessionState.usable)) {
             try {
                 const driverData = JSON.parse(driverDataStr);
                 
@@ -1792,7 +1796,12 @@ window.trackaRideApi = async function(action, payload = {}) {
             }
         }
         
-        checkAuth();
+        try {
+            await checkAuth();
+        } finally {
+            hideSplash();
+        }
+
         FlutterBridge.postMessage('pwa_ready', { app: 'driver' });
     });
 
@@ -2984,9 +2993,12 @@ window.trackaRideApi = async function(action, payload = {}) {
         }
         if (window.soundManager) window.soundManager.stopRideRequestSound();
 
-        localStorage.removeItem('tarhal_driver');
-        localStorage.removeItem('driver_id');
-        localStorage.removeItem('tarhal_driver_id');
+        if (window.TrackaSession) TrackaSession.clearSession('driver');
+        else {
+            localStorage.removeItem('tarhal_driver');
+            localStorage.removeItem('driver_id');
+            localStorage.removeItem('tarhal_driver_id');
+        }
         currentDriver = null;
 
         FlutterBridge.postMessage('pwa_logout');
@@ -2999,47 +3011,124 @@ window.trackaRideApi = async function(action, payload = {}) {
     //  التحقق من المصادقة
     // ============================================
 
+    // أي رد 401 من واجهات الخدمة يعني أن الجلسة لم تعد صالحة: نُخرج السائق لواجهة الدخول فوراً
+    if (window.TrackaSession) {
+        TrackaSession.onUnauthorized(() => {
+            if (!localStorage.getItem('tarhal_driver')) return;
+            handleDriverSessionEnded('انتهت جلسة الدخول، يرجى تسجيل الدخول من جديد');
+        });
+    }
+
     async function checkAuth() {
         const savedDriver = localStorage.getItem('tarhal_driver');
-        
-        if (savedDriver) {
-            try {
-                currentDriver = JSON.parse(savedDriver);
-                localStorage.setItem('driver_id', currentDriver.id);
-                FlutterBridge.callHandler('driverSessionToken', { token: getTrackaDriverSessionToken() });
-                showScreen('driver-dashboard-screen');
-                updateDriverDashboard();
-                initDriverSystems();
-                initRealtime();
-                updatePushSubscriptionOnLogin();
 
-                // Popup messages: independent, fail-safe, single fetch on session restore.
-                setTimeout(function () {
-                    try { if (window.TrackaPopupMessages) window.TrackaPopupMessages.init('driver'); } catch (e) {}
-                }, 1200);
-
-                // مزامنة FCM Token بعد استعادة الجلسة (بدون فرض force=false للاعتماد على الـ Cooldown لتفادي كثرة الطلبات)
-                console.log('[PWA] 🔄 Syncing FCM Token after session restore...');
-                setTimeout(async () => {
-                    await syncFCMTokenWithDriver(false, false);
-                }, 2000);
-
-                // التحقق من الحظر
-                const isBanned = await checkDriverBanStatus();
-
-                if (!isBanned) {
-                    setTimeout(() => {
-                        restoreDriverStatus();
-                    }, 1000);
-                }
-                
-            } catch (e) {
-                localStorage.removeItem('tarhal_driver');
-                showScreen('driver-login-screen');
-            }
-        } else {
+        if (!savedDriver) {
             showScreen('driver-login-screen');
+            const notice = window.TrackaSession ? TrackaSession.consumeNotice('driver') : null;
+            if (notice) showNotification(notice, 'error');
+            return;
         }
+
+        // فحص محلي سريع لصلاحية التوكن قبل إظهار أي واجهة
+        const localSession = window.TrackaSession ? TrackaSession.inspect('driver') : null;
+        if (localSession && !localSession.usable) {
+            await handleDriverSessionEnded('انتهت جلسة الدخول، يرجى تسجيل الدخول من جديد');
+            return;
+        }
+
+        try {
+            currentDriver = JSON.parse(savedDriver);
+        } catch (e) {
+            await handleDriverSessionEnded('تعذر استعادة الجلسة، يرجى تسجيل الدخول من جديد');
+            return;
+        }
+
+        // تحقق من الخادم مع تجديد تلقائي لصلاحية الجلسة
+        const validation = window.TrackaSession
+            ? await TrackaSession.validate({ role: 'driver', timeoutMs: 8000 })
+            : { status: 'valid' };
+
+        if (validation.status === 'invalid') {
+            await handleDriverSessionEnded(validation.error || 'انتهت جلسة الدخول، يرجى تسجيل الدخول من جديد');
+            return;
+        }
+
+        if (validation.status === 'valid' && validation.user) {
+            currentDriver = validation.user;
+            localStorage.setItem('tarhal_driver', JSON.stringify(validation.user));
+        }
+
+        localStorage.setItem('driver_id', currentDriver.id);
+        FlutterBridge.callHandler('driverSessionToken', { token: getTrackaDriverSessionToken() });
+        showScreen('driver-dashboard-screen');
+        updateDriverDashboard();
+        initDriverSystems();
+        initRealtime();
+        updatePushSubscriptionOnLogin();
+
+        // مراقبة الجلسة أثناء بقاء التطبيق مفتوحاً
+        if (window.TrackaSession) {
+            TrackaSession.watch({
+                role: 'driver',
+                onEnd: (message) => { handleDriverSessionEnded(message); }
+            });
+        }
+
+        // Popup messages: independent, fail-safe, single fetch on session restore.
+        setTimeout(function () {
+            try { if (window.TrackaPopupMessages) window.TrackaPopupMessages.init('driver'); } catch (e) {}
+        }, 1200);
+
+        // مزامنة FCM Token بعد استعادة الجلسة (بدون فرض force=false للاعتماد على الـ Cooldown لتفادي كثرة الطلبات)
+        console.log('[PWA] 🔄 Syncing FCM Token after session restore...');
+        setTimeout(async () => {
+            await syncFCMTokenWithDriver(false, false);
+        }, 2000);
+
+        // التحقق من الحظر
+        const isBanned = await checkDriverBanStatus();
+
+        if (!isBanned) {
+            setTimeout(() => {
+                restoreDriverStatus();
+            }, 1000);
+        }
+    }
+
+    /**
+     * إنهاء جلسة السائق بشكل نظيف وإرجاعه لواجهة تسجيل الدخول
+     * بدل ترك لوحة التحكم مفتوحة بينما كل الوظائف معطلة.
+     */
+    async function handleDriverSessionEnded(message) {
+        if (window.__driverSessionEnding) return;
+        window.__driverSessionEnding = true;
+
+        try {
+            if (locationUpdateInterval) { clearInterval(locationUpdateInterval); locationUpdateInterval = null; }
+            if (balancePollingInterval) { clearInterval(balancePollingInterval); balancePollingInterval = null; }
+            if (window.incomingRideTimer) { clearInterval(window.incomingRideTimer); window.incomingRideTimer = null; }
+            if (driverRealtimeChannel) {
+                try { tarhalDB.removeChannel(driverRealtimeChannel); } catch (e) {}
+                driverRealtimeChannel = null;
+            }
+            if (window.soundManager) window.soundManager.stopRideRequestSound();
+        } catch (e) {
+            console.warn('[Session] cleanup error:', e);
+        }
+
+        currentDriver = null;
+        isDriverOnline = false;
+        driverWorkMode = false;
+
+        if (window.TrackaSession) TrackaSession.clearSession('driver');
+        else localStorage.removeItem('tarhal_driver');
+
+        try { FlutterBridge.postMessage('pwa_logout'); } catch (e) {}
+
+        showScreen('driver-login-screen');
+        showNotification(message || 'انتهت جلسة الدخول، يرجى تسجيل الدخول من جديد', 'error');
+
+        setTimeout(() => { window.__driverSessionEnding = false; }, 1000);
     }
 
     // ============================================
@@ -3810,7 +3899,7 @@ window.trackaRideApi = async function(action, payload = {}) {
 
         console.log(' Initializing Supabase Realtime...');
 
-        tarhalDB
+        driverRealtimeChannel = tarhalDB
             .channel('driver-rides')
             .on('postgres_changes', {
                 event: 'INSERT',

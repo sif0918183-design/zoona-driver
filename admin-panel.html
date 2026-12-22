@@ -1157,6 +1157,11 @@
                     <span>إدارة الرسائل المنبثقة والإعلانات</span>
                 </a>
 
+                <a class="nav-item" onclick="showSection('broadcast'); loadBroadcastData();">
+                    <i class="ph-light ph-paper-plane-tilt"></i>
+                    <span>الإشعارات العامة</span>
+                </a>
+
                 <a class="nav-item" onclick="showSection('settings')">
                     <i class="ph-light ph-gear"></i>
                     <span>الإعدادات</span>
@@ -2097,6 +2102,89 @@
                     <script>(()=>{const frame=document.getElementById("limousine-admin-frame");if(!frame)return;window.addEventListener("message",event=>{if(event.origin!==window.location.origin||event.source!==frame.contentWindow||event.data?.type!=="tracka-limo-height")return;const height=Number(event.data.height);if(Number.isFinite(height)&&height>0)frame.style.height=Math.ceil(height)+"px";});})();</script>
                 </section>
 
+                <!-- General Broadcast Notifications -->
+                <section id="broadcast-section" class="section">
+                    <div class="tables-container" style="margin-bottom: 1.5rem;">
+                        <div class="table-header">
+                            <h3 class="table-title">
+                                <i class="ph-light ph-paper-plane-tilt"></i>
+                                إرسال إشعار عام
+                            </h3>
+                            <button class="btn btn-outline btn-sm" onclick="loadBroadcastData()" title="تحديث">
+                                <i class="ph-light ph-arrows-clockwise"></i> تحديث
+                            </button>
+                        </div>
+                        <div style="padding: 1.5rem; display: grid; gap: 1.25rem;">
+                            <div class="form-group">
+                                <label class="form-label">الجمهور</label>
+                                <select id="broadcast-audience" class="form-control" onchange="updateBroadcastAudienceInfo()">
+                                    <option value="drivers">كل السائقين</option>
+                                    <option value="passengers">كل الركاب</option>
+                                </select>
+                                <small id="broadcast-audience-info" style="color: var(--gray-500);">جارٍ حساب عدد المستلمين...</small>
+                            </div>
+
+                            <div class="form-group">
+                                <label class="form-label">عنوان الإشعار</label>
+                                <input type="text" id="broadcast-title" class="form-control" maxlength="120"
+                                       placeholder="مثال: تنبيه مهم للسائقين" oninput="updateBroadcastPreview()">
+                                <small style="color: var(--gray-500);"><span id="broadcast-title-count">0</span>/120</small>
+                            </div>
+
+                            <div class="form-group">
+                                <label class="form-label">نص الإشعار</label>
+                                <textarea id="broadcast-body" class="form-control" rows="4" maxlength="500"
+                                          placeholder="مثال: أيها السائقون، تأكدوا من تفعيل وضع العمل لتلقي طلبات الرحلات الداخلية."
+                                          oninput="updateBroadcastPreview()"></textarea>
+                                <small style="color: var(--gray-500);"><span id="broadcast-body-count">0</span>/500</small>
+                            </div>
+
+                            <div>
+                                <label class="form-label">معاينة الإشعار</label>
+                                <div style="border: 1px dashed var(--gray-300); border-radius: var(--radius); padding: 1rem; background: var(--gray-50);">
+                                    <div id="broadcast-preview-title" style="font-weight: 700; margin-bottom: 0.35rem;">عنوان الإشعار</div>
+                                    <div id="broadcast-preview-body" style="color: var(--gray-600);">نص الإشعار سيظهر هنا...</div>
+                                </div>
+                                <small style="color: var(--gray-500); display: block; margin-top: 0.5rem;">
+                                    يُرسل كإشعار عادي فقط (بدون نافذة منبثقة أو اهتزاز)، ويصل فقط لمن فعّل الإشعارات على جهازه.
+                                </small>
+                            </div>
+
+                            <div>
+                                <button id="broadcast-send-btn" class="btn btn-primary" onclick="sendBroadcastNotification()">
+                                    <i class="ph-light ph-paper-plane-tilt"></i> إرسال الإشعار
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="tables-container">
+                        <div class="table-header">
+                            <h3 class="table-title">
+                                <i class="ph-light ph-clock-counter-clockwise"></i>
+                                آخر الإشعارات المرسلة
+                            </h3>
+                        </div>
+                        <div class="table-content">
+                            <table class="table">
+                                <thead>
+                                    <tr>
+                                        <th>العنوان</th>
+                                        <th>الجمهور</th>
+                                        <th>المستهدفون</th>
+                                        <th>تم الإرسال</th>
+                                        <th>فشل</th>
+                                        <th>التاريخ</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="broadcast-history-body">
+                                    <tr><td colspan="6" style="text-align: center; padding: 2rem;">جارٍ التحميل...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
                 <section id="settings-section" class="section">
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 2rem;">
                         <!-- Travel Platform Settings -->
@@ -2576,7 +2664,10 @@
         // ============================================
         // GLOBAL VARIABLES AND CONFIGURATION
         // ============================================
-        const adminSupabase = supabase.createClient(window.SB_URL, window.SB_KEY);
+        // لا نُسقط اللوحة كلها إذا فشل تحميل إعدادات Supabase: المصادقة والإشعارات تعمل عبر /api/admin
+        const adminSupabase = (window.SB_URL && window.SB_KEY && typeof supabase !== 'undefined')
+            ? supabase.createClient(window.SB_URL, window.SB_KEY)
+            : null;
 
         async function adminApiCall(action, extraParams = {}) {
             const adminSession = localStorage.getItem('tarhal_admin');
@@ -2599,7 +2690,15 @@
                 },
                 body: JSON.stringify({ action, ...extraParams })
             });
-            const data = await res.json();
+            let data = {};
+            try { data = await res.json(); } catch (e) { data = {}; }
+
+            // انتهاء الجلسة: نُخرج المشرف لواجهة الدخول بدل ترك اللوحة مفتوحة ومعطلة
+            if (res.status === 401 && action !== 'login') {
+                handleAdminSessionExpired();
+                throw new Error('انتهت جلسة الإدارة، يرجى تسجيل الدخول من جديد');
+            }
+
             if (!res.ok || !data.success) {
                 throw new Error(data.error || 'فشلت العملية الإدارية');
             }
@@ -2648,36 +2747,90 @@
         // ============================================
         // ADMIN AUTHENTICATION
         // ============================================
+        let adminSessionTimer = null;
+        let sessionExpiryHandled = false;
+
+        // لا نحفظ كود المرور في المتصفح إطلاقاً؛ الجلسة هي التوكن الموقَّع فقط
+        function clearAdminSession() {
+            localStorage.removeItem('tarhal_admin_token');
+            localStorage.removeItem('tarhal_admin');
+            currentAdmin = null;
+        }
+
+        function handleAdminSessionExpired() {
+            if (sessionExpiryHandled) return;
+            sessionExpiryHandled = true;
+            if (adminSessionTimer) { clearInterval(adminSessionTimer); adminSessionTimer = null; }
+            clearAdminSession();
+            showLoginSection();
+            const errorBox = document.getElementById('login-error');
+            const errorMessage = document.getElementById('error-message');
+            if (errorMessage) errorMessage.textContent = 'انتهت جلسة الإدارة، يرجى تسجيل الدخول من جديد';
+            if (errorBox) errorBox.style.display = 'block';
+        }
+
+        // تحديث دوري للجلسة: يجدّدها الخادم في آخر 24 ساعة ويكشف الانتهاء فوراً
+        function startAdminSessionWatcher() {
+            if (adminSessionTimer) clearInterval(adminSessionTimer);
+            adminSessionTimer = setInterval(async () => {
+                try {
+                    const resData = await adminApiCall('admin_session');
+                    if (resData.token) localStorage.setItem('tarhal_admin_token', resData.token);
+                } catch (error) {
+                    console.warn('Admin session refresh failed:', error.message);
+                }
+            }, 30 * 60 * 1000);
+        }
+
         async function checkAdminAuth() {
-            // Check if admin is already logged in
+            const token = localStorage.getItem('tarhal_admin_token');
             const adminSession = localStorage.getItem('tarhal_admin');
-            
-            if (!adminSession) {
+
+            if (!token) {
+                localStorage.removeItem('tarhal_admin');
                 showLoginSection();
                 return;
             }
-            
+
+            let storedAdmin = null;
+            if (adminSession) {
+                try { storedAdmin = JSON.parse(adminSession); } catch (e) { storedAdmin = null; }
+            }
+
+            // ترحيل المتصفحات القديمة: إزالة كلمة المرور إن كانت محفوظة من الإصدار السابق
+            if (storedAdmin && Object.prototype.hasOwnProperty.call(storedAdmin, 'passcode')) {
+                localStorage.setItem('tarhal_admin', JSON.stringify({
+                    name: storedAdmin.name || 'مدير النظام',
+                    login_time: storedAdmin.login_time || new Date().toISOString()
+                }));
+            }
+
             try {
-                const adminData = JSON.parse(adminSession);
-                const passcode = adminData.passcode;
-                
-                // Verify passcode via the secure backend API
-                const resData = await adminApiCall('login', { password: passcode });
-                
+                const resData = await adminApiCall('admin_session');
+                if (resData.token) localStorage.setItem('tarhal_admin_token', resData.token);
+
+                let adminName = 'مدير النظام';
+                if (storedAdmin && storedAdmin.name) adminName = storedAdmin.name;
+
                 currentAdmin = {
                     id: 1,
-                    name: adminData.name || 'مدير النظام',
+                    name: adminName,
                     role: 'مسؤول',
-                    passcode: passcode,
-                    token: resData.token
+                    token: localStorage.getItem('tarhal_admin_token')
                 };
-                localStorage.setItem('tarhal_admin_token', resData.token);
+                sessionExpiryHandled = false;
                 showDashboard();
+                startAdminSessionWatcher();
             } catch (error) {
                 console.error('Error verifying admin:', error);
-                localStorage.removeItem('tarhal_admin');
-                localStorage.removeItem('tarhal_admin_token');
+                if (sessionExpiryHandled) return;
+
+                // فشل تحقق غير متعلق بالجلسة (انقطاع شبكة مثلاً): نُبقي التوكن ليُعاد الفحص عند التحديث
                 showLoginSection();
+                const errorBox = document.getElementById('login-error');
+                const errorMessage = document.getElementById('error-message');
+                if (errorMessage) errorMessage.textContent = 'تعذر التحقق من الجلسة حالياً. تحقق من اتصالك ثم أعد المحاولة.';
+                if (errorBox) errorBox.style.display = 'block';
             }
         }
 
@@ -2736,8 +2889,128 @@
 
         function logoutAdmin() {
             if (confirm('هل تريد تسجيل الخروج من لوحة التحكم؟')) {
-                localStorage.removeItem('tarhal_admin');
+                if (adminSessionTimer) { clearInterval(adminSessionTimer); adminSessionTimer = null; }
+                clearAdminSession();
                 location.reload();
+            }
+        }
+
+        // ============================================
+        // GENERAL BROADCAST NOTIFICATIONS
+        // ============================================
+        let broadcastCounts = { drivers: 0, passengers: 0 };
+
+        function escapeBroadcastHtml(value) {
+            return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+            });
+        }
+
+        function updateBroadcastPreview() {
+            const titleInput = document.getElementById('broadcast-title');
+            const bodyInput = document.getElementById('broadcast-body');
+            if (!titleInput || !bodyInput) return;
+
+            document.getElementById('broadcast-title-count').textContent = titleInput.value.length;
+            document.getElementById('broadcast-body-count').textContent = bodyInput.value.length;
+            document.getElementById('broadcast-preview-title').textContent = titleInput.value.trim() || 'عنوان الإشعار';
+            document.getElementById('broadcast-preview-body').textContent = bodyInput.value.trim() || 'نص الإشعار سيظهر هنا...';
+        }
+
+        function updateBroadcastAudienceInfo() {
+            const select = document.getElementById('broadcast-audience');
+            const info = document.getElementById('broadcast-audience-info');
+            if (!select || !info) return;
+
+            const count = Number(broadcastCounts[select.value] || 0);
+            info.textContent = count > 0
+                ? count + ' مستلماً لديه إشعارات مفعّلة على جهازه'
+                : 'لا يوجد مستلمون لديهم إشعارات مفعّلة حالياً';
+        }
+
+        async function loadBroadcastData() {
+            updateBroadcastPreview();
+            try {
+                const data = await adminApiCall('broadcast_audience_counts');
+                broadcastCounts = data.counts || { drivers: 0, passengers: 0 };
+                updateBroadcastAudienceInfo();
+            } catch (error) {
+                console.error('Failed to load broadcast audience counts:', error);
+            }
+            await loadBroadcastHistory();
+        }
+
+        async function loadBroadcastHistory() {
+            const tbody = document.getElementById('broadcast-history-body');
+            if (!tbody) return;
+
+            try {
+                const data = await adminApiCall('broadcast_history');
+                const rows = data.broadcasts || [];
+                if (!rows.length) {
+                    tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 2rem; color: var(--gray-500);">لا توجد إشعارات مرسلة بعد</td></tr>';
+                    return;
+                }
+
+                tbody.innerHTML = rows.map(function (row) {
+                    const audienceName = row.audience === 'drivers' ? 'السائقون' : 'الركاب';
+                    const date = row.created_at ? new Date(row.created_at).toLocaleString('ar-EG') : '—';
+                    return '<tr>'
+                        + '<td>' + escapeBroadcastHtml(row.title) + '</td>'
+                        + '<td>' + audienceName + '</td>'
+                        + '<td>' + Number(row.targeted || 0) + '</td>'
+                        + '<td>' + Number(row.sent_count || 0) + '</td>'
+                        + '<td>' + Number(row.failed_count || 0) + '</td>'
+                        + '<td>' + date + '</td>'
+                        + '</tr>';
+                }).join('');
+            } catch (error) {
+                tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 2rem; color: var(--danger);">'
+                    + escapeBroadcastHtml(error.message) + '</td></tr>';
+            }
+        }
+
+        async function sendBroadcastNotification() {
+            const audience = document.getElementById('broadcast-audience').value;
+            const title = document.getElementById('broadcast-title').value.trim();
+            const body = document.getElementById('broadcast-body').value.trim();
+
+            if (title.length < 3 || body.length < 3) {
+                showNotification('يرجى كتابة عنوان ونص للإشعار (3 أحرف على الأقل)', 'error');
+                return;
+            }
+
+            const audienceName = audience === 'drivers' ? 'كل السائقين' : 'كل الركاب';
+            const count = Number(broadcastCounts[audience] || 0);
+            const confirmMessage = 'سيتم إرسال الإشعار إلى ' + audienceName
+                + (count ? ' (' + count + ' مستلماً)' : '') + '.\n\n'
+                + 'العنوان: ' + title + '\n\n'
+                + 'النص: ' + body + '\n\n'
+                + 'هل تريد المتابعة؟';
+            if (!confirm(confirmMessage)) return;
+
+            const btn = document.getElementById('broadcast-send-btn');
+            const originalHtml = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<span class="loading"></span> جارٍ الإرسال...';
+
+            try {
+                const result = await adminApiCall('broadcast_send', { audience: audience, title: title, body: body });
+                if (!result.targeted) {
+                    showNotification(result.message || 'لا يوجد مستلمون لديه إشعارات مفعّلة حالياً', 'warning');
+                } else {
+                    showNotification('تم إرسال الإشعار: نجح ' + result.sent + ' وفشل ' + result.failed
+                        + ' من أصل ' + result.targeted, result.failed ? 'warning' : 'success');
+                    document.getElementById('broadcast-title').value = '';
+                    document.getElementById('broadcast-body').value = '';
+                    updateBroadcastPreview();
+                    await loadBroadcastData();
+                }
+            } catch (error) {
+                showNotification(error.message || 'تعذر إرسال الإشعار', 'error');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = originalHtml;
             }
         }
 
@@ -2751,15 +3024,14 @@
             try {
                 const resData = await adminApiCall('login', { password: passcode });
                 
-                // Success - Save to localStorage
+                // نحفظ التوكن الموقَّع فقط (7 أيام) والاسم، دون كود المرور
                 localStorage.setItem('tarhal_admin', JSON.stringify({
                     name: adminName,
-                    passcode: passcode,
-                    login_time: new Date().toISOString(),
-                    token: resData.token
+                    login_time: new Date().toISOString()
                 }));
                 localStorage.setItem('tarhal_admin_token', resData.token);
-                
+                sessionExpiryHandled = false;
+
                 // Reload page to show dashboard
                 location.reload();
             } catch (error) {

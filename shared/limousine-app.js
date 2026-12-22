@@ -1,6 +1,10 @@
 (() => {
   'use strict';
   const role = document.body.dataset.role;
+  // إن انتهت الجلسة نعيد المستخدم لواجهة تسجيل الدخول بدل عرض واجهة معطلة
+  if (window.TrackaSession && !TrackaSession.guardPage(role, {
+    redirectUrl: role === 'driver' ? '/driver_app/index.html' : '/passenger_app/index.html'
+  })) return;
   const $ = id => document.getElementById(id);
   const user = (() => { try { return JSON.parse(localStorage.getItem(role === 'passenger' ? 'tarhal_customer' : 'tarhal_driver') || 'null'); } catch { return null; } })();
   const token = localStorage.getItem('session_token') || '';

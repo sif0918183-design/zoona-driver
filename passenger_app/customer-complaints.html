@@ -16,6 +16,7 @@
     <script src="/api/supabase-config"></script>
     <!-- Shared Supabase Config -->
     <script src="../shared/supabase-config.js"></script>
+    <script src="../shared/session-guard.js"></script>
     <style>
         * {
             margin: 0;
@@ -1153,6 +1154,9 @@
         // If not logged in, redirect to login
         if (!currentUser) {
             window.location.href = 'index.html';
+        } else if (window.TrackaSession) {
+            // إن انتهت صلاحية الجلسة نعيد المستخدم لواجهة تسجيل الدخول
+            TrackaSession.guardPage(userType === 'driver' ? 'driver' : 'passenger', { redirectUrl: 'index.html' });
         }
 
         // Auto-fill form with user data

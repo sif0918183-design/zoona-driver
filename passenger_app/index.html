@@ -39,6 +39,7 @@
     <script src="../shared/supabase-config.js"></script>
     <script src="../sound-manager.js"></script>
     <script src="../shared/popup-display.js"></script>
+    <script src="../shared/session-guard.js"></script>
     
 
     <style>
@@ -2481,6 +2482,7 @@ let locationTimer = null;
 let gpsRetryCount = 0;
 let currentRideId = null;
 let rideStatusInterval = null;
+let passengerRealtimeChannel = null;
 let triedDriverIds = new Set();
 
 // Vehicle Prices
@@ -2544,11 +2546,12 @@ function renderPassengerVehicleSelection() {
 document.addEventListener('DOMContentLoaded', async function() {
     console.log('🚀 تراكا للنقل - تطبيق الراكب');
     
-    // إخفاء Splash Screen (Fail-safe)
-    setTimeout(() => {
+    // إخفاء Splash Screen
+    const hideSplash = () => {
         const splash = document.getElementById('splash-screen');
         if (splash) splash.classList.add('hide');
-    }, 1200);
+    };
+    setTimeout(hideSplash, 8000);
     
     try {
         await FlutterBridge.waitForStorage();
@@ -2574,10 +2577,11 @@ document.addEventListener('DOMContentLoaded', async function() {
     // التحقق من وجود رحلة نشطة فوراً
     // =====================================================
     
-    // التحقق من تسجيل الدخول أولاً
-    const passengerDataStr = localStorage.getItem('tarhal_passenger');
+    // التحقق من تسجيل الدخول أولاً (مع التأكد من أن الجلسة ما زالت صالحة محلياً)
+    const passengerDataStr = localStorage.getItem('tarhal_passenger') || localStorage.getItem('tarhal_customer');
+    const sessionState = window.TrackaSession ? TrackaSession.inspect('passenger') : null;
     
-    if (passengerDataStr) {
+    if (passengerDataStr && (!sessionState || sessionState.usable)) {
         try {
             const passengerData = JSON.parse(passengerDataStr);
             
@@ -2631,7 +2635,11 @@ document.addEventListener('DOMContentLoaded', async function() {
     await loadDynamicVehiclePrices();
 
     // تهيئة التطبيق
-    checkAuth();
+    try {
+        await checkAuth();
+    } finally {
+        hideSplash();
+    }
 
     // إرسال إشعار جاهزية التطبيق لـ Flutter
     FlutterBridge.postMessage('pwa_ready', { app: 'passenger' });
@@ -3299,7 +3307,7 @@ function initRealtime() {
     console.log('📡 Initializing Supabase Realtime for Passenger...');
 
     // Subscribe to ride updates
-    tarhalDB
+    passengerRealtimeChannel = tarhalDB
         .channel('passenger-rides')
         .on('postgres_changes', {
             event: 'UPDATE',
@@ -3385,38 +3393,118 @@ async function checkForActiveRide() {
 }
 
 async function checkAuth() {
-    let savedUser = localStorage.getItem('tarhal_customer');
-    
-    if (savedUser) {
-        try {
-            currentUser = JSON.parse(savedUser);
+    let savedUser = localStorage.getItem('tarhal_customer') || localStorage.getItem('tarhal_passenger');
 
-            // Retry a token received before passenger login; clear it only after server confirmation.
-            const pendingToken = localStorage.getItem('pending_fcm_token');
-            if (pendingToken) {
-                const pendingSynced = await syncFCMTokenWithPassenger(false, true, pendingToken);
-                if (pendingSynced) localStorage.removeItem('pending_fcm_token');
-            }
-            await syncFCMTokenWithPassenger();
-            // Check for active rides before showing home screen
-            const hasActiveRide = await checkForActiveRide();
-            if (hasActiveRide) return; // Stop initialization if redirecting
-
-            showScreen('home-screen');
-            updateUserProfile();
-            initRealtime();
-
-            // Popup messages: independent, fail-safe, single fetch per app load.
-            setTimeout(function () {
-                try { if (window.TrackaPopupMessages) window.TrackaPopupMessages.init('passenger'); } catch (e) {}
-            }, 800);
-        } catch (e) {
-            localStorage.removeItem('tarhal_customer');
-            showScreen('customer-login-screen');
-        }
-    } else {
+    if (!savedUser) {
         showScreen('customer-login-screen');
+        const notice = window.TrackaSession ? TrackaSession.consumeNotice('passenger') : null;
+        if (notice) showNotification(notice, 'error');
+        return;
     }
+
+    // فحص محلي سريع لصلاحية التوكن قبل إظهار أي واجهة
+    const localSession = window.TrackaSession ? TrackaSession.inspect('passenger') : null;
+    if (localSession && !localSession.usable) {
+        await handlePassengerSessionEnded('انتهت جلسة الدخول، يرجى تسجيل الدخول من جديد');
+        return;
+    }
+
+    try {
+        currentUser = JSON.parse(savedUser);
+    } catch (e) {
+        await handlePassengerSessionEnded('تعذر استعادة الجلسة، يرجى تسجيل الدخول من جديد');
+        return;
+    }
+
+    // تحقق من الخادم مع تجديد تلقائي لصلاحية الجلسة
+    const validation = window.TrackaSession
+        ? await TrackaSession.validate({ role: 'passenger', timeoutMs: 8000 })
+        : { status: 'valid' };
+
+    if (validation.status === 'invalid') {
+        await handlePassengerSessionEnded(validation.error || 'انتهت جلسة الدخول، يرجى تسجيل الدخول من جديد');
+        return;
+    }
+
+    if (validation.status === 'valid' && validation.user) {
+        currentUser = validation.user;
+        localStorage.setItem('tarhal_customer', JSON.stringify(validation.user));
+    }
+
+    // Retry a token received before passenger login; clear it only after server confirmation.
+    const pendingToken = localStorage.getItem('pending_fcm_token');
+    if (pendingToken) {
+        const pendingSynced = await syncFCMTokenWithPassenger(false, true, pendingToken);
+        if (pendingSynced) localStorage.removeItem('pending_fcm_token');
+    }
+    await syncFCMTokenWithPassenger();
+    // Check for active rides before showing home screen
+    const hasActiveRide = await checkForActiveRide();
+    if (hasActiveRide) return; // Stop initialization if redirecting
+
+    showScreen('home-screen');
+    updateUserProfile();
+    initRealtime();
+
+    // مراقبة الجلسة أثناء بقاء التطبيق مفتوحاً
+    if (window.TrackaSession) {
+        TrackaSession.watch({
+            role: 'passenger',
+            onEnd: (message) => { handlePassengerSessionEnded(message); }
+        });
+    }
+
+    // Popup messages: independent, fail-safe, single fetch per app load.
+    setTimeout(function () {
+        try { if (window.TrackaPopupMessages) window.TrackaPopupMessages.init('passenger'); } catch (e) {}
+    }, 800);
+}
+
+/**
+ * إنهاء جلسة الراكب بشكل نظيف وإرجاعه لواجهة تسجيل الدخول
+ * بدل ترك الواجهة الرئيسية مفتوحة بينما كل الوظائف معطلة.
+ */
+async function handlePassengerSessionEnded(message) {
+    if (window.__passengerSessionEnding) return;
+    window.__passengerSessionEnding = true;
+
+    try {
+        if (rideStatusInterval) { clearInterval(rideStatusInterval); rideStatusInterval = null; }
+        if (locationTimer) { clearTimeout(locationTimer); locationTimer = null; }
+        if (passengerRealtimeChannel) {
+            try { tarhalDB.removeChannel(passengerRealtimeChannel); } catch (e) {}
+            passengerRealtimeChannel = null;
+        }
+        if (window.soundManager && window.soundManager.stopRideRequestSound) window.soundManager.stopRideRequestSound();
+        const overlay = document.getElementById('ride-loading-overlay');
+        if (overlay) overlay.classList.add('hidden');
+    } catch (e) {
+        console.warn('[Session] cleanup error:', e);
+    }
+
+    currentUser = null;
+    currentRideId = null;
+
+    if (window.TrackaSession) TrackaSession.clearSession('passenger');
+    else {
+        localStorage.removeItem('tarhal_customer');
+        localStorage.removeItem('tarhal_passenger');
+    }
+
+    try { FlutterBridge.postMessage('pwa_logout'); } catch (e) {}
+
+    showScreen('customer-login-screen');
+    showNotification(message || 'انتهت جلسة الدخول، يرجى تسجيل الدخول من جديد', 'error');
+
+    setTimeout(() => { window.__passengerSessionEnding = false; }, 1000);
+}
+
+// أي رد 401 من واجهات الخدمة يعني أن الجلسة لم تعد صالحة: نُخرج الراكب لواجهة الدخول فوراً
+if (window.TrackaSession) {
+    TrackaSession.onUnauthorized(() => {
+        if (!localStorage.getItem('tarhal_customer') && !localStorage.getItem('tarhal_passenger')) return;
+        handlePassengerSessionEnded('انتهت جلسة الدخول، يرجى تسجيل الدخول من جديد');
+    });
 }
 
 function logout() {
@@ -3430,7 +3518,11 @@ function logout() {
         locationTimer = null;
     }
 
-    localStorage.removeItem('tarhal_customer');
+    if (window.TrackaSession) TrackaSession.clearSession('passenger');
+    else {
+        localStorage.removeItem('tarhal_customer');
+        localStorage.removeItem('tarhal_passenger');
+    }
     currentUser = null;
 
     // مزامنة مع Flutter

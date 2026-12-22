@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="../shared/theme.css">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="/api/supabase-config"></script>
+    <script src="../shared/session-guard.js"></script>
     <style>
         :root {
             --primary: var(--Tracka-primary);
@@ -1287,6 +1288,10 @@ function getCategoryRank(categoryName) {
 // INIT
 // ============================================
 document.addEventListener('DOMContentLoaded', async function() {
+    // إن انتهت الجلسة نعيد المستخدم لواجهة تسجيل الدخول بدل عرض واجهة معطلة
+    const sessionRole = localStorage.getItem('tarhal_driver') ? 'driver' : 'passenger';
+    if (window.TrackaSession && !TrackaSession.guardPage(sessionRole, { redirectUrl: 'index.html' })) return;
+
     checkForActiveTripOnLoad();
     initBackgroundActiveTripChecker();
     await initializeUser();

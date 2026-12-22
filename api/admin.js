@@ -9,21 +9,219 @@ const supabase = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
     ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
     : null;
 
-// Admin sessions are signed and expire after 8 hours. Legacy unsigned tokens are rejected.
-async function checkAdminAuth(req) {
-    const authHeader = req.headers.authorization;
-    const token = authHeader && authHeader.startsWith('Bearer ')
-        ? authHeader.substring(7)
-        : (req.body && req.body.token);
+// Admin sessions are signed and expire after 7 days. Legacy unsigned tokens are rejected.
+const ADMIN_ACCOUNT_ID = 'tracka-admin';
+const ADMIN_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// The panel renews an admin session only during its final day, so an admin who keeps working
+// is never kicked out, while a leaked token cannot stay valid forever.
+const ADMIN_SESSION_RENEW_WINDOW_MS = 24 * 60 * 60 * 1000;
+const ADMIN_LOGIN_MAX_FAILURES = 5;
+const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
-    if (!token || !supabase) return false;
+/**
+ * يعيد جلسة الأدمن إن كان التوكن صالحاً وإلا null.
+ * التوكن يُقرأ من ترويسة Authorization فقط (وليس من جسم الطلب) حتى لا يُسجَّل في أي مكان.
+ */
+async function checkAdminAuth(req) {
+    if (!supabase) return null;
+    const authHeader = req.headers && req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+    const token = authHeader.substring(7).trim();
+    if (!token) return null;
 
     try {
         const session = verifyToken(token);
-        return session.role === 'admin' && session.id === 'tracka-admin';
+        if (session.role !== 'admin' || session.id !== ADMIN_ACCOUNT_ID) return null;
+        return session;
     } catch (error) {
-        return false;
+        return null;
     }
+}
+
+// بصمة مُهشَّرة لعنوان IP بدل تخزينه صريحاً، لحماية محاولات تسجيل الدخول.
+function getClientFingerprint(req) {
+    const forwarded = (req.headers && (req.headers['x-forwarded-for'] || req.headers['x-real-ip'])) || '';
+    const ip = String(forwarded).split(',')[0].trim()
+        || (req.socket && req.socket.remoteAddress)
+        || 'unknown';
+    const salt = process.env.SESSION_TOKEN_SECRET || 'tracka-admin-throttle';
+    return crypto.createHash('sha256').update(ip + '|' + salt).digest('hex').slice(0, 40);
+}
+
+// إن لم يكن جدول المحاولات موجوداً نكمل بدون حجب (fail-open) حتى لا يتعطل تسجيل الدخول.
+async function countRecentLoginFailures(fingerprint) {
+    try {
+        const since = new Date(Date.now() - ADMIN_LOGIN_WINDOW_MS).toISOString();
+        const { count, error } = await supabase
+            .from('admin_login_attempts')
+            .select('id', { count: 'exact', head: true })
+            .eq('ip_hash', fingerprint)
+            .eq('success', false)
+            .gte('created_at', since);
+        if (error) {
+            console.warn('admin_login_attempts unavailable:', error.message);
+            return 0;
+        }
+        return count || 0;
+    } catch (error) {
+        return 0;
+    }
+}
+
+async function recordLoginAttempt(fingerprint, success) {
+    try {
+        await supabase.from('admin_login_attempts').insert({ ip_hash: fingerprint, success });
+    } catch (error) {
+        console.warn('Failed to record admin login attempt:', error && error.message);
+    }
+}
+
+async function clearLoginFailures(fingerprint) {
+    try {
+        await supabase.from('admin_login_attempts').delete().eq('ip_hash', fingerprint).eq('success', false);
+    } catch (error) {
+        /* لا نعطل تسجيل الدخول بسبب التنظيف */
+    }
+}
+
+// ============================================
+// الإشعارات العامة (البث من لوحة الإدارة)
+// ============================================
+const BROADCAST_TABLES = { drivers: 'drivers', passengers: 'customers' };
+const BROADCAST_BATCH_SIZE = 500;          // حد FCM لكل نداء إرسال
+const BROADCAST_PRUNE_BATCH = 100;
+const BROADCAST_MAX_TITLE = 120;
+const BROADCAST_MAX_BODY = 500;
+const BROADCAST_MIN_INTERVAL_MS = 20 * 1000;
+const BROADCAST_PAGE_SIZE = 1000;
+
+let messagingPromise = null;
+
+async function getMessagingClient() {
+    if (!messagingPromise) {
+        messagingPromise = (async () => {
+            if (!process.env.FIREBASE_SERVICE_ACCOUNT) return null;
+            const adminModule = await import('firebase-admin');
+            const adminObj = adminModule.default || adminModule;
+            if (!adminObj.apps || !adminObj.apps.length) {
+                adminObj.initializeApp({
+                    credential: adminObj.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT))
+                });
+            }
+            return adminObj.messaging();
+        })().catch((error) => {
+            console.error('Firebase admin initialization failed:', error);
+            messagingPromise = null;
+            return null;
+        });
+    }
+    return messagingPromise;
+}
+
+/**
+ * يجمع توكنات الإشعارات للجمهور المطلوب مع نفس شروط الأهلية المستخدمة في تسجيل الدخول،
+ * ويستبعد التوكنات المكررة والسائقين المحظورين حالياً.
+ */
+async function collectBroadcastRecipients(audience) {
+    const table = BROADCAST_TABLES[audience];
+    if (!table) throw new Error('جمهور غير معروف');
+
+    const columns = audience === 'drivers'
+        ? 'id, fcm_token, is_active, is_approved, is_banned, ban_until'
+        : 'id, fcm_token, is_verified';
+
+    const recipients = [];
+    const seenTokens = new Set();
+    const now = Date.now();
+
+    for (let from = 0; from < 200000; from += BROADCAST_PAGE_SIZE) {
+        const { data, error } = await supabase
+            .from(table)
+            .select(columns)
+            .not('fcm_token', 'is', null)
+            .order('id', { ascending: true })
+            .range(from, from + BROADCAST_PAGE_SIZE - 1);
+        if (error) throw error;
+        if (!data || !data.length) break;
+
+        for (const row of data) {
+            const token = typeof row.fcm_token === 'string' ? row.fcm_token.trim() : '';
+            if (!token || token === 'false' || seenTokens.has(token)) continue;
+
+            if (audience === 'drivers') {
+                if (row.is_active !== true) continue;
+                if (row.is_approved === false) continue;
+                const banUntil = row.ban_until ? new Date(row.ban_until).getTime() : 0;
+                if (row.is_banned === true && banUntil > now) continue;
+            } else if (row.is_verified === false) {
+                continue;
+            }
+
+            seenTokens.add(token);
+            recipients.push({ id: row.id, token });
+        }
+
+        if (data.length < BROADCAST_PAGE_SIZE) break;
+    }
+
+    return recipients;
+}
+
+/**
+ * إشعار عام «عادي»: بلا channelId إطلاقاً (قناة النظام الافتراضية)، أولوية عادية،
+ * بلا اهتزاز وبلا نافذة منبثقة.
+ * النوع GENERAL_NOTICE جديد ومحايد: تطبيق الجوال لا يملك أي معالج له، فيعرضه النظام
+ * كإشعار عادي بلا فتح شاشة رحلة أو محادثة. لا نستخدم RIDE_REQUEST أو NEW_CHAT_MESSAGE
+ * لأن كليهما يوقظ شاشة خاصة في التطبيق (رحلة/محادثة) وهو غير مرغوب للإعلانات العامة.
+ */
+function buildBroadcastMessage(tokens, { title, body, broadcastId }) {
+    return {
+        tokens,
+        notification: { title, body },
+        data: {
+            type: 'GENERAL_NOTICE',
+            broadcast: 'true',
+            broadcast_id: String(broadcastId),
+            title: String(title),
+            body: String(body),
+            sent_at: String(Date.now()),
+            click_action: 'FLUTTER_NOTIFICATION_CLICK'
+        },
+        android: {
+            priority: 'normal',
+            ttl: 24 * 60 * 60 * 1000,
+            notification: {
+                priority: 'default',
+                defaultSound: true,
+                defaultVibrateTimings: false,
+                visibility: 'public',
+                clickAction: 'FLUTTER_NOTIFICATION_CLICK'
+            }
+        },
+        apns: {
+            headers: { 'apns-priority': '5' },
+            payload: {
+                aps: {
+                    alert: { title, body },
+                    sound: 'default',
+                    'interruption-level': 'active'
+                }
+            }
+        }
+    };
+}
+
+async function runWithConcurrency(items, limit, worker) {
+    const results = new Array(items.length);
+    let cursor = 0;
+    const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (cursor < items.length) {
+            const index = cursor++;
+            results[index] = await worker(items[index], index);
+        }
+    });
+    await Promise.all(runners);
+    return results;
 }
 
 function passcodeMatches(storedValue, suppliedValue) {
@@ -182,8 +380,22 @@ export default async function handler(req, res) {
         // --- PUBLIC: ADMIN LOGIN ---
         if (action === 'login') {
             const { password } = req.body;
-            if (!password) {
+            if (typeof password !== 'string' || !password) {
                 return res.status(400).json({ success: false, error: 'الرجاء إدخال كلمة المرور' });
+            }
+            if (password.length > 200) {
+                return res.status(400).json({ success: false, error: 'كلمة المرور غير صالحة' });
+            }
+
+            // حماية من التخمين: 5 محاولات فاشلة لكل بصمة IP خلال 15 دقيقة
+            const fingerprint = getClientFingerprint(req);
+            const recentFailures = await countRecentLoginFailures(fingerprint);
+            if (recentFailures >= ADMIN_LOGIN_MAX_FAILURES) {
+                return res.status(429).json({
+                    success: false,
+                    code: 'too_many_attempts',
+                    error: 'محاولات دخول فاشلة كثيرة. يرجى الانتظار 15 دقيقة ثم المحاولة مرة أخرى.'
+                });
             }
 
             const { data, error } = await supabase
@@ -210,17 +422,209 @@ export default async function handler(req, res) {
                     }
                 }
 
-                const token = generateToken({ id: 'tracka-admin', role: 'admin' }, 8 * 60 * 60 * 1000);
-                return res.status(200).json({ success: true, token });
+                await clearLoginFailures(fingerprint);
+
+                const token = generateToken({ id: ADMIN_ACCOUNT_ID, role: 'admin' }, ADMIN_SESSION_TTL_MS);
+                return res.status(200).json({
+                    success: true,
+                    token,
+                    expiresAt: Date.now() + ADMIN_SESSION_TTL_MS
+                });
             }
 
+            await recordLoginAttempt(fingerprint, false);
             return res.status(401).json({ success: false, error: 'كلمة المرور غير صحيحة' });
         }
 
         // --- SECURE AREA: MUST BE AUTHENTICATED ---
-        const isAuth = await checkAdminAuth(req);
-        if (!isAuth) {
-            return res.status(401).json({ success: false, error: 'غير مصرح للقيام بهذه العملية' });
+        const authSession = await checkAdminAuth(req);
+        if (!authSession) {
+            return res.status(401).json({
+                success: false,
+                code: 'session_expired',
+                error: 'انتهت جلسة الإدارة، يرجى تسجيل الدخول من جديد'
+            });
+        }
+
+        // --- ADMIN SESSION CHECK + SLIDING RENEWAL (آخر 24 ساعة فقط) ---
+        if (action === 'admin_session') {
+            const expiresAt = Number(authSession.exp || 0);
+            const remainingMs = expiresAt - Date.now();
+            const shouldRenew = remainingMs > 0 && remainingMs <= ADMIN_SESSION_RENEW_WINDOW_MS;
+            const renewedToken = shouldRenew
+                ? generateToken({ id: ADMIN_ACCOUNT_ID, role: 'admin' }, ADMIN_SESSION_TTL_MS)
+                : null;
+
+            return res.status(200).json({
+                success: true,
+                expiresAt: renewedToken ? Date.now() + ADMIN_SESSION_TTL_MS : expiresAt,
+                token: renewedToken
+            });
+        }
+
+        // --- BROADCAST: عدد المستلمين المتوقع لكل جمهور ---
+        if (action === 'broadcast_audience_counts') {
+            const counts = {};
+            for (const audience of Object.keys(BROADCAST_TABLES)) {
+                const recipients = await collectBroadcastRecipients(audience);
+                counts[audience] = recipients.length;
+            }
+
+            let lastSent = null;
+            const { data: lastRows, error: lastError } = await supabase
+                .from('admin_broadcasts')
+                .select('title, audience, sent_count, created_at')
+                .order('created_at', { ascending: false })
+                .limit(1);
+            if (lastError) {
+                console.warn('admin_broadcasts unavailable:', lastError.message);
+            } else if (lastRows && lastRows.length) {
+                lastSent = lastRows[0];
+            }
+
+            return res.status(200).json({ success: true, counts, lastSent });
+        }
+
+        // --- BROADCAST: إرسال إشعار عام لكل السائقين أو كل الركاب ---
+        if (action === 'broadcast_send') {
+            const audience = typeof req.body.audience === 'string' ? req.body.audience.trim() : '';
+            const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
+            const body = typeof req.body.body === 'string' ? req.body.body.trim() : '';
+
+            if (!BROADCAST_TABLES[audience]) {
+                return res.status(400).json({ success: false, error: 'الجمهور المحدد غير صالح' });
+            }
+            if (title.length < 3 || title.length > BROADCAST_MAX_TITLE) {
+                return res.status(400).json({ success: false, error: `العنوان يجب أن يكون بين 3 و${BROADCAST_MAX_TITLE} حرفاً` });
+            }
+            if (body.length < 3 || body.length > BROADCAST_MAX_BODY) {
+                return res.status(400).json({ success: false, error: `نص الإشعار يجب أن يكون بين 3 و${BROADCAST_MAX_BODY} حرفاً` });
+            }
+
+            // منع الإرسال المكرر بالخطأ لنفس الجمهور خلال ثوانٍ
+            const { data: lastRows } = await supabase
+                .from('admin_broadcasts')
+                .select('created_at')
+                .order('created_at', { ascending: false })
+                .limit(1);
+            const lastAt = lastRows && lastRows.length ? new Date(lastRows[0].created_at).getTime() : 0;
+            if (lastAt && Date.now() - lastAt < BROADCAST_MIN_INTERVAL_MS) {
+                return res.status(429).json({
+                    success: false,
+                    code: 'too_soon',
+                    error: 'تم إرسال إشعار قبل لحظات. انتظر قليلاً قبل إرسال إشعار جديد.'
+                });
+            }
+
+            const messaging = await getMessagingClient();
+            if (!messaging) {
+                return res.status(503).json({
+                    success: false,
+                    error: 'خدمة الإشعارات غير مهيأة على الخادم (FIREBASE_SERVICE_ACCOUNT)'
+                });
+            }
+
+            const recipients = await collectBroadcastRecipients(audience);
+            if (!recipients.length) {
+                return res.status(200).json({
+                    success: true,
+                    audience,
+                    targeted: 0,
+                    sent: 0,
+                    failed: 0,
+                    pruned: 0,
+                    message: 'لا يوجد مستلمون لديهم توكن إشعارات مسجَّل حالياً'
+                });
+            }
+
+            const broadcastId = crypto.randomUUID();
+            const startedAt = Date.now();
+            const batches = [];
+            for (let i = 0; i < recipients.length; i += BROADCAST_BATCH_SIZE) {
+                batches.push(recipients.slice(i, i + BROADCAST_BATCH_SIZE));
+            }
+
+            let sent = 0;
+            let failed = 0;
+            const deadRecipientIds = [];
+
+            await runWithConcurrency(batches, 3, async (batch) => {
+                try {
+                    const response = await messaging.sendEachForMulticast(
+                        buildBroadcastMessage(batch.map((r) => r.token), { title, body, broadcastId })
+                    );
+                    sent += response.successCount;
+                    failed += response.failureCount;
+
+                    (response.responses || []).forEach((result, index) => {
+                        if (result && result.success) return;
+                        const code = (result && result.error && result.error.code) || '';
+                        // نُفرّغ فقط التوكنات التي رفضها FCM لسبب يخص التوكن نفسه
+                        if (code === 'messaging/registration-token-not-registered'
+                            || code === 'messaging/invalid-registration-token') {
+                            deadRecipientIds.push(batch[index].id);
+                        }
+                    });
+                } catch (batchError) {
+                    console.error('Broadcast batch failed:', batchError);
+                    failed += batch.length;
+                }
+            });
+
+            // حذف التوكنات الميتة حتى لا تتضخم القوائم بتوكنات غير صالحة
+            for (let i = 0; i < deadRecipientIds.length; i += BROADCAST_PRUNE_BATCH) {
+                const slice = deadRecipientIds.slice(i, i + BROADCAST_PRUNE_BATCH);
+                try {
+                    await supabase.from(BROADCAST_TABLES[audience]).update({ fcm_token: null }).in('id', slice);
+                } catch (pruneError) {
+                    console.warn('Failed to prune dead FCM tokens:', pruneError);
+                }
+            }
+
+            let logged = true;
+            try {
+                const { error: logError } = await supabase.from('admin_broadcasts').insert({
+                    broadcast_id: broadcastId,
+                    title,
+                    body,
+                    audience,
+                    targeted: recipients.length,
+                    sent_count: sent,
+                    failed_count: failed,
+                    pruned_count: deadRecipientIds.length,
+                    sent_by: ADMIN_ACCOUNT_ID
+                });
+                if (logError) {
+                    logged = false;
+                    console.warn('Failed to log broadcast:', logError.message);
+                }
+            } catch (logCatchError) {
+                logged = false;
+                console.warn('Failed to log broadcast:', logCatchError);
+            }
+
+            return res.status(200).json({
+                success: true,
+                broadcastId,
+                audience,
+                targeted: recipients.length,
+                sent,
+                failed,
+                pruned: deadRecipientIds.length,
+                durationMs: Date.now() - startedAt,
+                logged
+            });
+        }
+
+        // --- BROADCAST: سجل آخر الإشعارات المرسلة ---
+        if (action === 'broadcast_history') {
+            const { data, error } = await supabase
+                .from('admin_broadcasts')
+                .select('id, title, body, audience, targeted, sent_count, failed_count, pruned_count, created_at')
+                .order('created_at', { ascending: false })
+                .limit(20);
+            if (error) throw error;
+            return res.status(200).json({ success: true, broadcasts: data || [] });
         }
 
         // --- INTERNAL RIDES: ADMIN-ONLY READS ---
@@ -1013,8 +1417,8 @@ export default async function handler(req, res) {
         // --- UPDATE STAFF PASSCODE ---
         if (action === 'update_passcode') {
             const { newPasscode } = req.body;
-            if (typeof newPasscode !== 'string' || newPasscode.length < 4) {
-                return res.status(400).json({ success: false, error: 'الرجاء إدخال كلمة مرور قوية (4 أحرف على الأقل)' });
+            if (typeof newPasscode !== 'string' || newPasscode.length < 8) {
+                return res.status(400).json({ success: false, error: 'الرجاء إدخال كلمة مرور قوية (8 أحرف على الأقل)' });
             }
 
             // Always store admin passcodes as bcrypt hashes; never persist plaintext.

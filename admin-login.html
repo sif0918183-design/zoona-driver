@@ -1114,7 +1114,19 @@
                 body: JSON.stringify({ action, ...params })
             });
 
-            const resData = await response.json();
+            let resData = {};
+            try { resData = await response.json(); } catch (e) { resData = {}; }
+
+            // انتهاء الجلسة: نمسح التوكن ونُظهر شاشة الدخول بدل ترك اللوحة معطلة
+            if (response.status === 401 && action !== 'login') {
+                localStorage.removeItem('tarhal_admin_token');
+                adminLoggedIn = false;
+                document.getElementById('dashboard').classList.add('hidden');
+                document.getElementById('login-screen').classList.remove('hidden');
+                showNotification('انتهت جلسة الإدارة، يرجى تسجيل الدخول من جديد', 'error');
+                throw new Error('انتهت جلسة الإدارة، يرجى تسجيل الدخول من جديد');
+            }
+
             if (!response.ok || !resData.success) {
                 throw new Error(resData.error || 'فشل تنفيذ العملية الإدارية');
             }
@@ -1187,6 +1199,9 @@
                 updateSystemInfo();
             } catch (error) {
                 localStorage.removeItem('tarhal_admin_token');
+                adminLoggedIn = false;
+                document.getElementById('dashboard').classList.add('hidden');
+                document.getElementById('login-screen').classList.remove('hidden');
             }
         }
 

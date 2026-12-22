@@ -15,6 +15,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <!-- Dynamic Supabase Config -->
     <script src="/api/supabase-config"></script>
+    <script src="../shared/session-guard.js"></script>
 
     <!-- Phosphor Icons -->
     <script src="https://unpkg.com/@phosphor-icons/web"></script>
@@ -280,6 +281,9 @@ window.trackaRideApi = async function(action, payload = {}) {
         let currentRideData = null;
 
         document.addEventListener('DOMContentLoaded', async function() {
+            // إن انتهت الجلسة نعيد السائق لواجهة تسجيل الدخول بدل عرض واجهة معطلة
+            if (window.TrackaSession && !TrackaSession.guardPage('driver', { redirectUrl: 'index.html' })) return;
+
             const urlParams = new URLSearchParams(window.location.search);
             currentRideId = urlParams.get('rideId');
 
