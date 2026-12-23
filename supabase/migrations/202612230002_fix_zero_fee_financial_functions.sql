@@ -12,6 +12,10 @@
 --   2. Ignores zero rows and uses service_fee_percentage when completing.
 --   3. Applies the same zero-safe rule to passenger and driver cancellations.
 
+ALTER TABLE public.rides ADD COLUMN IF NOT EXISTS commission_held DECIMAL(10,2) DEFAULT 0;
+ALTER TABLE public.rides ADD COLUMN IF NOT EXISTS commission_held_at TIMESTAMPTZ;
+ALTER TABLE public.rides ADD COLUMN IF NOT EXISTS commission_amount DECIMAL(10,2) DEFAULT 0;
+
 CREATE OR REPLACE FUNCTION public.complete_ride(p_ride_id uuid)
  RETURNS void
  LANGUAGE plpgsql
