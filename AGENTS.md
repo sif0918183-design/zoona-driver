@@ -97,3 +97,15 @@ Delivery is per-token FCM, so "it reached some drivers only" is almost always on
   store `'true'`/`'false'` as strings.
 - The handler stops starting new batches after 45s (function maxDuration is 60s) and
   reports `skippedByDeadline` instead of being killed mid-send.
+
+## Financial functions and a 0% service fee
+`system_settings.service_fee_percentage` is allowed to be `'0'` during the pilot.
+
+- A `balance_transactions` row of `type='commission_held'` with `amount = 0` is
+  valid when the fee is 0%; only `amount > 0` means the sign is corrupted.
+- `accept_immediate_ride` must not insert a zero-value `commission_held` row when
+  the commission is 0.
+- `complete_ride` and `handle_cancellation_penalty` must read
+  `service_fee_percentage`; do not fall back to a hard-coded 5%.
+- Regression fix:
+  `supabase/migrations/202612230002_fix_zero_fee_financial_functions.sql`.
