@@ -556,7 +556,7 @@ export default async function handler(req, res) {
             // Fetch driver details
             const { data: driver, error: dErr } = await supabase
                 .from('drivers')
-                .select('id, is_active, is_banned, ban_until, balance, car_type')
+                .select('id, is_active, is_banned, ban_until, balance, car_type, vehicle_type')
                 .eq('id', driverId)
                 .single();
 
@@ -585,7 +585,7 @@ export default async function handler(req, res) {
             }
 
             // Vehicle Category Rank Compatibility Check
-            const driverRank = parseCategoryRank(driver.car_type);
+            const driverRank = parseCategoryRank(driver.car_type || driver.vehicle_type);
             const rideRank = parseCategoryRank(ride.vehicle_category);
 
             if (driverRank < rideRank) {
@@ -725,7 +725,7 @@ export default async function handler(req, res) {
             // Get driver details
             const { data: driver } = await supabase
                 .from('drivers')
-                .select('id, full_name, phone, car_type, car_model, balance, is_active, is_banned, ban_until')
+                .select('id, full_name, phone, car_type, vehicle_type, car_model, balance, is_active, is_banned, ban_until')
                 .eq('id', driverId)
                 .single();
 
@@ -782,7 +782,7 @@ export default async function handler(req, res) {
                 return res.status(400).json({ success: false, error: 'موعد هذه الرحلة مضى ولا يمكن اختيار سائق لها' });
             }
 
-            const driverRank = parseCategoryRank(driver.car_type);
+            const driverRank = parseCategoryRank(driver.car_type || driver.vehicle_type);
             const rideRank = parseCategoryRank(ride.vehicle_category);
             if (driverRank < rideRank) {
                 return res.status(400).json({ success: false, error: 'فئة سيارة السائق لا تسمح بهذه الرحلة' });

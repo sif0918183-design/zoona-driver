@@ -40,19 +40,28 @@ function canReadContractChat(contract) {
   return allowed.includes(contract?.status) && Number.isFinite(end) && end > Date.now();
 }
 
-function vehicleRank(value) {
-  const v = String(value || '').toLowerCase();
-  if (v.includes('vip') || v.includes('suv') || v.includes('عالي')) return 3;
-  if (v.includes('comfort') || v.includes('مريح')) return 2;
-  if (v.includes('economy') || v.includes('اقتصادي')) return 1;
-  return 0;
+// Mirrors public.instant_vehicle_category_rank so the API and the database
+// agree on which categories may serve a request (same category or higher).
+function instantVehicleRank(value) {
+  const v = String(value || '').toLowerCase().trim();
+  if (!v) return null;
+  if (v.includes('tuktuk') || v.includes('ركشة') || v.includes('توك')) return 0;
+  if (v.includes('economy') || v.includes('اقتصادي') || v.includes('إقتصادي')) return 1;
+  if (v.includes('comfort') || v.includes('family') || v.includes('مريح') || v.includes('عائلي')) return 2;
+  if (v.includes('minibus') || v.includes('شريحة')) return 3;
+  if (v.includes('suv') || v.includes('vip') || v.includes('عالي')) return 3;
+  if (v.includes('pickup') || v.includes('بوكس')) return 4;
+  return null;
 }
-function categoryRank(value) {
-  const v = String(value || '').toLowerCase();
-  if (v.includes('suv') || v.includes('عالي')) return 3;
-  if (v.includes('comfort') || v.includes('مريح')) return 2;
-  if (v.includes('economy') || v.includes('اقتصادي')) return 1;
-  return 99;
+function isCategoryEligible(driverCategory, requestedCategory) {
+  const driver = String(driverCategory || '').toLowerCase().trim();
+  const requested = String(requestedCategory || '').toLowerCase().trim();
+  if (!driver || !requested) return false;
+  if (driver === requested) return true;
+  const driverRank = instantVehicleRank(driver);
+  const requestedRank = instantVehicleRank(requested);
+  if (driverRank === null || requestedRank === null) return false;
+  return driverRank >= requestedRank;
 }
 
 async function dispatchLimousineNotification(notificationId) {
@@ -295,18 +304,17 @@ export default async function handler(req, res) {
         .gt('commission_held',0).order('created_at',{ascending:false}).limit(1).maybeSingle();
       if(activeContractError)throw activeContractError;
       const hasActiveContract=!!activeContract;
-      if(!driver.is_available&&!hasActiveContract)return fail(res,403,'driver_not_eligible');
       const { data: cats, error: catErr } = await db.from('vehicle_categories')
         .select('id,instant_vehicle_id').eq('is_active', true).not('instant_vehicle_id', 'is', null);
       if (catErr) throw catErr;
-      // Match the same exact category key enforced by limousine_accept_request.
+      // Same category or higher, matching limousine_accept_request.
       const driverCategoryKey = String(driver.car_type || driver.vehicle_type || '').trim().toLowerCase();
       const categoryMap = new Map((cats || []).map(c => [String(c.id), c.instant_vehicle_id]));
       const { data: rows, error } = await db.from('limousine_requests').select('*')
         .in('status', ['open','awaiting_driver_selection']).gt('start_at', new Date().toISOString()).order('start_at').limit(100);
       if (error) throw error;
       const eligible = hasActiveContract || !driverCategoryKey ? [] : (rows || []).filter(r =>
-        String(categoryMap.get(String(r.requested_category_id)) || '').trim().toLowerCase() === driverCategoryKey
+        isCategoryEligible(driverCategoryKey, categoryMap.get(String(r.requested_category_id)))
       );
       const ids = eligible.map(r => r.id);
       const [{ data: ownAcceptances, error: ownError }, { data: counts, error: countErr }] = await Promise.all([
@@ -388,7 +396,7 @@ export default async function handler(req, res) {
         .select('id,is_active,is_approved,is_banned,is_available,status')
         .eq('id', b.driverId).maybeSingle();
       if (driverError) throw driverError;
-      if (!driver || !driver.is_active || !driver.is_approved || driver.is_banned || !driver.is_available || driver.status === 'SUSPENDED') {
+      if (!driver || !driver.is_active || !driver.is_approved || driver.is_banned || driver.status === 'SUSPENDED') {
         return fail(res, 400, 'السائق لم يعد متاحاً لاستلام هذا الطلب. يرجى اختيار سائق آخر.');
       }
       const { data, error } = await db.rpc('limousine_select_driver', { p_request_id: b.requestId, p_driver_id: b.driverId, p_passenger_id: id });

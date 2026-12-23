@@ -213,8 +213,8 @@ function getCategoryRank(categoryName) {
     if (!categoryName) return 1;
     const n = categoryName.toLowerCase().trim();
     if (n.includes('tuktuk') || n.includes('ركشة')) return 0;
-    if (n.includes('اقتصادي') || n.includes('economy')) return 1;
-    if (n.includes('مريح') || n.includes('comfort')) return 2;
+    if (n.includes('اقتصادي') || n.includes('إقتصادي') || n.includes('economy')) return 1;
+    if (n.includes('مريح') || n.includes('comfort') || n.includes('عائلي') || n.includes('family')) return 2;
     if (n.includes('minibus') || n.includes('شريحة')) return 3;
     if (n.includes('عالي') || n.includes('suv') || n.includes('vip')) return 3;
     if (n.includes('pickup') || n.includes('بوكس')) return 4;
@@ -781,7 +781,8 @@ export default async function handler(req, res) {
                 let matchReason = '';
 
                 // الحصول على أي حقل نصي يمثل المدينة في السائق
-                const driverCityVal = driver.city || driver.current_city || driver.working_city || driver.address || null;
+                const driverCityVal = driver.city || driver.current_city || driver.working_city
+                    || driver.residence_city || driver.address || null;
 
                 // ====== طريقة المطابقة 1: مطابقة اسم المدينة بالنص والقواميس ======
                 if (driverCityVal && matchesCityName(driverCityVal, verifiedFromCity)) {
@@ -837,36 +838,40 @@ export default async function handler(req, res) {
             let failedCount = 0;
             let errorTypeCounts = {};
 
-            for (const driver of matchedDrivers) {
-                try {
-                    const result = await sendQuietPush(
-                        driver.fcm_token,
-                        '🚗 رحلة سفرية جديدة - تراكا',
-                        `طلب رحلة سفرية جديدة من ${verifiedFromCity} إلى ${verifiedToCity || ''}`,
-                        {
-                            type: 'NEW_TRAVEL_REQUEST',
-                            ride_id: String(rideId || ''),
-                            from_city: verifiedFromCity,
-                            to_city: verifiedToCity || '',
-                            url: '/driver_app/travel-platform.html'
+            // يُرسل لكل السائقين على دفعات متوازية حتى يصل الإشعار فوراً للجميع
+            const PUSH_CONCURRENCY = 20;
+            for (let i = 0; i < matchedDrivers.length; i += PUSH_CONCURRENCY) {
+                const batch = matchedDrivers.slice(i, i + PUSH_CONCURRENCY);
+                await Promise.all(batch.map(async (driver) => {
+                    try {
+                        const result = await sendQuietPush(
+                            driver.fcm_token,
+                            '🚗 رحلة سفرية جديدة - تراكا',
+                            `طلب رحلة سفرية جديدة من ${verifiedFromCity} إلى ${verifiedToCity || ''}`,
+                            {
+                                type: 'NEW_TRAVEL_REQUEST',
+                                ride_id: String(rideId || ''),
+                                from_city: verifiedFromCity,
+                                to_city: verifiedToCity || '',
+                                url: '/driver_app/travel-platform.html'
+                            }
+                        );
+                        if (result.sent) {
+                            sentCount++;
+                            console.log(`✅ FCM push delivered to driver ${driver.id}`);
+                        } else {
+                            failedCount++;
+                            const errReason = result.error || result.reason || 'Unknown error';
+                            errorTypeCounts[errReason] = (errorTypeCounts[errReason] || 0) + 1;
+                            console.log(`❌ FCM push failed for driver ${driver.id}: ${errReason}`);
                         }
-                    );
-                    
-                    if (result.sent) {
-                        sentCount++;
-                        console.log(`✅ FCM push delivered to driver ${driver.id}`);
-                    } else {
+                    } catch (pushErr) {
                         failedCount++;
-                        const errReason = result.error || result.reason || 'Unknown error';
-                        errorTypeCounts[errReason] = (errorTypeCounts[errReason] || 0) + 1;
-                        console.log(`❌ FCM push failed for driver ${driver.id}: ${errReason}`);
+                        const errMsg = pushErr.message || 'Exception thrown';
+                        errorTypeCounts[errMsg] = (errorTypeCounts[errMsg] || 0) + 1;
+                        console.error(`❌ FCM push exception for driver ${driver.id}:`, errMsg);
                     }
-                } catch (pushErr) {
-                    failedCount++;
-                    const errMsg = pushErr.message || 'Exception thrown';
-                    errorTypeCounts[errMsg] = (errorTypeCounts[errMsg] || 0) + 1;
-                    console.error(`❌ FCM push exception for driver ${driver.id}:`, errMsg);
-                }
+                }));
             }
 
             console.log(`📊 [FCM Dispatch Summary] Matched: ${matchedDrivers.length} | Sent successfully: ${sentCount} | Failed: ${failedCount} | Errors breakdown:`, JSON.stringify(errorTypeCounts));
