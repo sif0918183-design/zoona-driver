@@ -100,7 +100,12 @@ BEGIN
     );
 
     FOREACH topic IN ARRAY topics LOOP
-        PERFORM realtime.send(payload, 'change', topic, false);
+        BEGIN
+            PERFORM realtime.send(payload, 'change', topic, false);
+        EXCEPTION WHEN OTHERS THEN
+            -- A broadcast failure must never roll back the ride/trip update.
+            RAISE WARNING 'tracka broadcast failed for %: %', topic, SQLERRM;
+        END;
     END LOOP;
 
     RETURN COALESCE(NEW, OLD);
