@@ -4614,7 +4614,9 @@ async function waitForRideDecision(rideId, timeoutMs, onTick, shouldAbort) {
             if (timeoutTimer) clearTimeout(timeoutTimer);
             if (fallbackTimer) clearInterval(fallbackTimer);
             if (countdownTimer) clearInterval(countdownTimer);
-            if (channel) { try { tarhalDB.removeChannel(channel); } catch (e) {} }
+            if (channel) {
+                try { Promise.resolve(tarhalDB.removeChannel(channel)).catch(() => {}); } catch (e) {}
+            }
         };
 
         const finish = (result) => {
