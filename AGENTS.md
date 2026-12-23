@@ -45,9 +45,10 @@
   never start this tracking. Location uses polling, not Realtime, so Realtime
   messages stay reserved for ride status. Keep the Supabase free-plan egress
   budget in mind before lowering the interval.
-- Driver location writes are capped at one per 30s in both the online watch
-  (`driver_app/index.html`) and the active-ride page. Dispatch accepts a
-  location up to two minutes old, so 30s preserves eligibility and matching.
+- Driver location writes are capped at one per 90s in the online watch
+  (`driver_app/index.html`) and one per 30s on the active-ride page. Dispatch
+  accepts a location up to two minutes old, so 90s still keeps the driver
+  eligible while cutting the largest Supabase write load.
 
 ## Deployment checks
 - Vault secrets needed by the limousine push trigger: `tracka_limo_cron_secret`,
