@@ -2000,7 +2000,11 @@ function setupTripRealtimeListener(tripId) {
                 if (!payload) return;
                 if (payload.table === 'travel_trips' && String(payload.id) !== String(tripId)) return;
                 if (payload.table === 'ride_requests' && activeTripData?.ride_request_id && String(payload.id) !== String(activeTripData.ride_request_id)) return;
-                handleUpdate({ ...(activeTripData || {}), ...payload });
+                const merged = { ...(activeTripData || {}) };
+                if (payload.status) merged.status = payload.status;
+                if (payload.cancelled_by) merged.cancelled_by = payload.cancelled_by;
+                if (payload.cancellation_reason) merged.cancellation_reason = payload.cancellation_reason;
+                handleUpdate(merged);
             })
             .subscribe();
         activeTripBroadcastChannels.push(channel);
