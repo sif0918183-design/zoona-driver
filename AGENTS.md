@@ -1,0 +1,41 @@
+# AGENTS.md — تراكا (Tracka) driver + passenger app
+
+## Layout
+- `api/` — Vercel serverless functions. The plan is Hobby-tier: **max 12 function
+  files**, so new server logic must live inside an existing file or a `_helper.js`
+  module imported by one (files starting with `_` are not deployed as functions).
+  - `api/travel-platform.js` — travel (سفرية) actions + `?module=limousine` routing.
+  - `api/travel-push.js` — FCM pushes for travel/chat/commission events.
+  - `api/_travel-notify.js` — driver matching + push for new travel requests.
+  - `api/_limousine-handler.js` — limousine API (requests, acceptances, contracts).
+  - `api/_token-utils.js` — HMAC session tokens (`SESSION_TOKEN_SECRET`, 1 year TTL).
+  - `api/rides.js` — internal ride flow (requires work mode + fresh location).
+- `supabase/migrations/` — ordered SQL migrations (apply in filename order).
+- `driver_app/`, `passenger_app/`, `admin_panel/` — static HTML apps.
+
+## Notification rules (current)
+- New travel request: sent **by the server** inside `create_ride_request`
+  (`_travel-notify.js`). Every active driver with the requested category **or
+  higher** gets it — no city, work-mode, availability or location filtering.
+  `travel-push` with `type=NEW_TRAVEL_REQUEST` is a deliberate no-op to avoid
+  duplicates from stale clients.
+- New limousine request: SQL trigger → `limousine_notifications` →
+  `api/travel-platform?module=limousine` (`dispatch_notification`).
+  Eligibility is `is_active`, `is_approved`, not banned, not `SUSPENDED`, and
+  `instant_vehicle_category_rank(driver) >= instant_vehicle_category_rank(request)`.
+  `drivers.is_available` is a legacy column that no current app writes — do not
+  use it for eligibility.
+- Category ladder (SQL + JS must stay identical): tuktuk 0, economy 1,
+  comfort/family 2, minibus/suv/vip 3, pickup 4.
+
+## Deployment checks
+- Vault secrets needed by the limousine push trigger: `tracka_limo_cron_secret`,
+  `tracka_limo_vercel_bypass_secret`; the trigger base URL must match the
+  deployed domain.
+
+## Testing without a Supabase project
+- API modules can be exercised with an in-memory PostgREST stub placed in
+  `node_modules/@supabase/supabase-js` plus a `firebase-admin` stub, importing
+  the real modules and generating sessions with `generateToken`.
+- SQL migrations can be validated in `postgres:16-alpine` after creating the
+  `anon` / `authenticated` / `service_role` roles and minimal table stubs.

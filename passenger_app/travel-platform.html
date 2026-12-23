@@ -2507,17 +2507,8 @@ document.getElementById('ride-request-form')?.addEventListener('submit', async f
             throw new Error(resData.error || 'فشل إنشاء طلب الرحلة');
         }
 
-        const data = resData.ride;
         // customer_id is bound by the authenticated/custom-session RLS policy.
-
-        sendTravelPush({
-            type: 'NEW_TRAVEL_REQUEST',
-            rideId: data.id,
-            fromCity: fromCity,
-            toCity: toCity,
-            vehicleCategory: cat.name_ar || cat.name
-        });
-
+        // إشعار السائقين يرسله الخادم عند إنشاء الطلب (لا حاجة لإرسال من المتصفح)
         showNotification('تم نشر طلب الرحلة بنجاح!', 'success');
         this.reset();
         document.querySelectorAll('.vehicle-category').forEach(c => c.classList.remove('selected'));

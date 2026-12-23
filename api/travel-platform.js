@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { verifyToken } from './_token-utils.js';
 import limousineHandler from './_limousine-handler.js';
+import { notifyDriversForTravelRequest } from './_travel-notify.js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -533,7 +534,22 @@ export default async function handler(req, res) {
 
             if (error) throw error;
 
-            return res.status(200).json({ success: true, ride });
+            // الإشعار يُرسل من الخادم فوراً لكل السائقين من نفس الفئة أو أعلى،
+            // دون الاعتماد على بقاء صفحة الراكب مفتوحة.
+            let notification = null;
+            try {
+                notification = await notifyDriversForTravelRequest({
+                    rideId: ride.id,
+                    fromCity: ride.from_city,
+                    toCity: ride.to_city,
+                    vehicleCategory: ride.vehicle_category,
+                    db: supabase
+                });
+            } catch (notifyError) {
+                console.error('❌ تعذر إرسال إشعار طلب الرحلة السفرية:', notifyError);
+            }
+
+            return res.status(200).json({ success: true, ride, notification });
         }
 
         // --- 3. DRIVER INITIAL ACCEPTANCE (THREAD-SAFE & CATEGORY CHECK) ---
