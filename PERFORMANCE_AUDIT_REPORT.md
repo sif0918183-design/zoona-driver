@@ -92,7 +92,24 @@ ride, push, travel platform, admin, and limousine actions.
 ### Next limits to watch (Supabase free)
 - 500 MB database: rides and notifications grow fastest; archive old notification
   rows during the pilot.
-- 5 GB egress: passenger `driver_locations` polling every 4 s during a ride is
-  the largest read; convert it to Realtime if egress approaches the limit.
+- 5 GB egress: passenger driver-location reads are now 30 s polling for
+  internal rides only (see section 7), so this path is small.
 - 200 concurrent Realtime connections: 300 drivers plus passengers can exceed
   this at peak; monitor and upgrade to Pro if needed.
+
+## 7. Passenger Driver-Location Read Policy
+
+The passenger ride page previously read `driver_locations` every 3-4 s and also
+subscribed to its Realtime changes. Both paths are replaced by one 30 s poll.
+
+- Applies only when the row comes from `public.rides` and passes
+  `isInternalRide()`.
+- Travel (`ride_requests`) and limousine (`limousine_contracts`) never start
+  driver-location tracking.
+- Realtime channels are now reserved for ride status, not location updates.
+- Polling stops while the tab is hidden and when the ride reaches `completed`
+  or a cancelled state.
+- No retry storm: a missing location is retried on the next 30 s tick.
+
+At 300 rides/day and a 15-minute ride, this is about 9,000 row reads/day
+(~270k/month), well below the free-plan egress limit.

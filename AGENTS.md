@@ -40,6 +40,11 @@
   `get_my_limousine_funding` (security definer, session-scoped).
 - Function CPU, not static hosting, is the binding Hobby limit (4h/month).
   Measure it in the Vercel dashboard after any change that adds API calls.
+- Passenger driver-location reads are polled every 30s and only for internal
+  `rides` rows. Travel (`ride_requests`) and limousine (`limousine_contracts`)
+  never start this tracking. Location uses polling, not Realtime, so Realtime
+  messages stay reserved for ride status. Keep the Supabase free-plan egress
+  budget in mind before lowering the interval.
 
 ## Deployment checks
 - Vault secrets needed by the limousine push trigger: `tracka_limo_cron_secret`,
