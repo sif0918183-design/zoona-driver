@@ -4822,7 +4822,7 @@ async function runSequentialSearch(rideId, requestId, basePrice, totalPrice, dis
                 (left) => {
                     loadingText.innerHTML = `<i class="ph-bold ph-clock ph-spin" style="display: inline-block;"></i> في انتظار السائق... (${left} ثانية)`;
                 },
-                () => localStorage.getItem('is_searching') !== 'true'
+                () => localStorage.getItem('is_searching') !== 'true' && !window.rideAcceptedProcessed
             );
 
             if (decision.status === 'aborted') {
