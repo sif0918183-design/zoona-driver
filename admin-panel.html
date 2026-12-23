@@ -2899,6 +2899,7 @@
         // GENERAL BROADCAST NOTIFICATIONS
         // ============================================
         let broadcastCounts = { drivers: 0, passengers: 0 };
+        let broadcastDetails = { drivers: null, passengers: null };
 
         function escapeBroadcastHtml(value) {
             return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
@@ -2923,9 +2924,17 @@
             if (!select || !info) return;
 
             const count = Number(broadcastCounts[select.value] || 0);
-            info.textContent = count > 0
+            const detail = broadcastDetails[select.value] || null;
+            const withoutToken = detail ? Number(detail.withoutToken || 0) : 0;
+
+            let text = count > 0
                 ? count + ' مستلماً لديه إشعارات مفعّلة على جهازه'
                 : 'لا يوجد مستلمون لديهم إشعارات مفعّلة حالياً';
+            // الشفافية مطلوبة: من لا يملك توكن إشعارات لن يصله البث مهما أُعيد الإرسال
+            if (detail && withoutToken > 0) {
+                text += ' • ' + withoutToken + ' حساباً بلا توكن إشعارات لن يصله الإشعار';
+            }
+            info.textContent = text;
         }
 
         async function loadBroadcastData() {
@@ -2933,6 +2942,7 @@
             try {
                 const data = await adminApiCall('broadcast_audience_counts');
                 broadcastCounts = data.counts || { drivers: 0, passengers: 0 };
+                broadcastDetails = data.details || { drivers: null, passengers: null };
                 updateBroadcastAudienceInfo();
             } catch (error) {
                 console.error('Failed to load broadcast audience counts:', error);
@@ -2999,8 +3009,12 @@
                 if (!result.targeted) {
                     showNotification(result.message || 'لا يوجد مستلمون لديه إشعارات مفعّلة حالياً', 'warning');
                 } else {
-                    showNotification('تم إرسال الإشعار: نجح ' + result.sent + ' وفشل ' + result.failed
-                        + ' من أصل ' + result.targeted, result.failed ? 'warning' : 'success');
+                    let summary = 'تم إرسال الإشعار: نجح ' + result.sent + ' وفشل ' + result.failed
+                        + ' من أصل ' + result.targeted;
+                    if (result.pruned) summary += ' • أُزيلت ' + result.pruned + ' توكنات غير صالحة';
+                    if (result.skippedByDeadline) summary += ' • تأجّل ' + result.skippedByDeadline + ' مستلماً (مهلة الخادم) — أعد الإرسال';
+                    if (result.withoutToken) summary += ' • ' + result.withoutToken + ' حساباً بلا توكن إشعارات لم يصله';
+                    showNotification(summary, (result.failed || result.skippedByDeadline) ? 'warning' : 'success');
                     document.getElementById('broadcast-title').value = '';
                     document.getElementById('broadcast-body').value = '';
                     updateBroadcastPreview();

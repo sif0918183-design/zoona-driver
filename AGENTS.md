@@ -57,3 +57,21 @@ Rules that keep the two gatekeepers in sync:
 - Ride data must load independently of Google Maps: maps are frequently blocked
   in Sudan, and the loading overlay must not depend on `initMap` running.
 - A watchdog timer on the ride page releases the user if data never arrives.
+
+## Broadcast notifications (admin panel)
+Delivery is per-token FCM, so "it reached some drivers only" is almost always one of:
+
+- `android.priority` must be `high`; `normal` defers delivery while the device is in
+  Doze or the OEM battery saver froze the app.
+- `android.notification.channelId` must be one the app created
+  (`travel_notifications`); without it Android 8+ falls back to a channel that may
+  be disabled.
+- A thrown FCM error fails the whole 500-token batch, so batches are retried on
+  transient codes; a permanent error is reported per batch.
+- Recipients are only users with a real `fcm_token` (`'false'`, `'null'`, empty and
+  duplicates are dropped). `broadcast_audience_counts` reports `withoutToken` so the
+  panel can show how many accounts are unreachable instead of silently skipping them.
+- Eligibility flags are compared with `flagIsTrue`/`flagIsFalse` because CSV imports
+  store `'true'`/`'false'` as strings.
+- The handler stops starting new batches after 45s (function maxDuration is 60s) and
+  reports `skippedByDeadline` instead of being killed mid-send.

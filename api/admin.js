@@ -94,6 +94,48 @@ const BROADCAST_MAX_TITLE = 120;
 const BROADCAST_MAX_BODY = 500;
 const BROADCAST_MIN_INTERVAL_MS = 20 * 1000;
 const BROADCAST_PAGE_SIZE = 1000;
+// ميزانية زمنية أقل من maxDuration للدالة (60 ثانية) حتى لا يُقتل الطلب
+// في منتصف الإرسال وتصل الإشعارات لبعض السائقين فقط.
+const BROADCAST_DEADLINE_MS = 45 * 1000;
+const BROADCAST_MAX_ATTEMPTS = 3;
+
+// أخطاء FCM العابرة: تستحق إعادة المحاولة بدل إسقاط دفعة كاملة من المستلمين.
+const BROADCAST_RETRYABLE_CODES = new Set([
+    'messaging/internal-error',
+    'messaging/server-unavailable',
+    'messaging/unavailable',
+    'messaging/quota-exceeded',
+    'messaging/device-message-rate-exceeded',
+    'messaging/unknown-error',
+    'messaging/message-rate-exceeded'
+]);
+
+const BROADCAST_DEAD_TOKEN_CODES = new Set([
+    'messaging/registration-token-not-registered',
+    'messaging/invalid-registration-token',
+    'messaging/invalid-argument'
+]);
+
+// قيم منطقية قد تصل من CSV أو واجهات قديمة كسلاسل نصية؛ نتعامل معها كما في تسجيل الدخول.
+function flagIsTrue(value) {
+    return value === true || value === 1 || value === '1'
+        || (typeof value === 'string' && value.trim().toLowerCase() === 'true');
+}
+
+function flagIsFalse(value) {
+    return value === false || value === 0 || value === '0'
+        || (typeof value === 'string' && value.trim().toLowerCase() === 'false');
+}
+
+// توكنات «ميتة» محفوظة كنصوص من تطبيقات قديمة؛ لا تُرسل ولا تُحسب مستلماً.
+function normalizeBroadcastToken(rawToken) {
+    if (typeof rawToken !== 'string') return '';
+    const token = rawToken.trim();
+    if (!token) return '';
+    const lowered = token.toLowerCase();
+    if (lowered === 'false' || lowered === 'null' || lowered === 'undefined' || lowered === 'nan') return '';
+    return token;
+}
 
 let messagingPromise = null;
 
@@ -133,27 +175,40 @@ async function collectBroadcastRecipients(audience) {
     const recipients = [];
     const seenTokens = new Set();
     const now = Date.now();
+    let eligible = 0;
+    let withoutToken = 0;
+    let duplicateToken = 0;
 
+    // ملاحظة: نقرأ كل الصفوف (وليس فقط التي لديها توكن) حتى نستطيع إبلاغ
+    // الإدارة بعدد من لا يمكن الوصول إليه أصلاً لعدم تسجيله توكن إشعارات.
     for (let from = 0; from < 200000; from += BROADCAST_PAGE_SIZE) {
         const { data, error } = await supabase
             .from(table)
             .select(columns)
-            .not('fcm_token', 'is', null)
             .order('id', { ascending: true })
             .range(from, from + BROADCAST_PAGE_SIZE - 1);
         if (error) throw error;
         if (!data || !data.length) break;
 
         for (const row of data) {
-            const token = typeof row.fcm_token === 'string' ? row.fcm_token.trim() : '';
-            if (!token || token === 'false' || seenTokens.has(token)) continue;
-
             if (audience === 'drivers') {
-                if (row.is_active !== true) continue;
-                if (row.is_approved === false) continue;
+                if (!flagIsTrue(row.is_active)) continue;
+                if (flagIsFalse(row.is_approved)) continue;
                 const banUntil = row.ban_until ? new Date(row.ban_until).getTime() : 0;
-                if (row.is_banned === true && banUntil > now) continue;
-            } else if (row.is_verified === false) {
+                if (flagIsTrue(row.is_banned) && banUntil > now) continue;
+            } else if (flagIsFalse(row.is_verified)) {
+                continue;
+            }
+
+            eligible += 1;
+
+            const token = normalizeBroadcastToken(row.fcm_token);
+            if (!token) {
+                withoutToken += 1;
+                continue;
+            }
+            if (seenTokens.has(token)) {
+                duplicateToken += 1;
                 continue;
             }
 
@@ -164,12 +219,16 @@ async function collectBroadcastRecipients(audience) {
         if (data.length < BROADCAST_PAGE_SIZE) break;
     }
 
-    return recipients;
+    return { recipients, eligible, withoutToken, duplicateToken };
 }
 
 /**
- * إشعار عام «عادي»: بلا channelId إطلاقاً (قناة النظام الافتراضية)، أولوية عادية،
- * بلا اهتزاز وبلا نافذة منبثقة.
+ * إشعار عام هادئ: بلا نافذة منبثقة وبلا اهتزاز (notification.priority = default)،
+ * لكن بأولوية نقل «high» لأن أولوية normal تؤجّل التسليم ساعات على أجهزة Doze
+ * وأجهزة أندرويد التي تقتل التطبيقات في الخلفية — وهو سبب وصول الإشعار لبعض
+ * السائقين دون غيرهم.
+ * channelId مطلوب على أندرويد 8+ وإلا سقط الإشعار في قناة النظام الاحتياطية التي
+ * قد تكون معطّلة؛ نستخدم نفس قناة إشعارات التطبيق المعتمدة في بقية الإرسالات.
  * النوع GENERAL_NOTICE جديد ومحايد: تطبيق الجوال لا يملك أي معالج له، فيعرضه النظام
  * كإشعار عادي بلا فتح شاشة رحلة أو محادثة. لا نستخدم RIDE_REQUEST أو NEW_CHAT_MESSAGE
  * لأن كليهما يوقظ شاشة خاصة في التطبيق (رحلة/محادثة) وهو غير مرغوب للإعلانات العامة.
@@ -188,9 +247,10 @@ function buildBroadcastMessage(tokens, { title, body, broadcastId }) {
             click_action: 'FLUTTER_NOTIFICATION_CLICK'
         },
         android: {
-            priority: 'normal',
+            priority: 'high',
             ttl: 24 * 60 * 60 * 1000,
             notification: {
+                channelId: 'travel_notifications',
                 priority: 'default',
                 defaultSound: true,
                 defaultVibrateTimings: false,
@@ -209,6 +269,33 @@ function buildBroadcastMessage(tokens, { title, body, broadcastId }) {
             }
         }
     };
+}
+
+function isRetryableFcmError(error) {
+    if (!error) return false;
+    const code = typeof error.code === 'string' ? error.code : '';
+    if (BROADCAST_RETRYABLE_CODES.has(code)) return true;
+    const message = typeof error.message === 'string' ? error.message : '';
+    return /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|network/i.test(message);
+}
+
+/**
+ * نداء إرسال واحد لكل دفعة؛ يُعاد المحاولة عند الأخطاء العابرة حتى لا تُفقد
+ * دفعة كاملة (حتى 500 مستلم) بسبب خطأ شبكة أو خطأ مؤقت من FCM.
+ */
+async function sendBroadcastBatchWithRetry(messaging, message) {
+    let lastError = null;
+    for (let attempt = 1; attempt <= BROADCAST_MAX_ATTEMPTS; attempt += 1) {
+        try {
+            return { response: await messaging.sendEachForMulticast(message), attempts: attempt };
+        } catch (error) {
+            lastError = error;
+            if (!isRetryableFcmError(error) || attempt === BROADCAST_MAX_ATTEMPTS) break;
+            console.warn(`Broadcast batch failed (attempt ${attempt}/${BROADCAST_MAX_ATTEMPTS}), retrying:`, error.message);
+            await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+        }
+    }
+    throw lastError;
 }
 
 async function runWithConcurrency(items, limit, worker) {
@@ -465,9 +552,15 @@ export default async function handler(req, res) {
         // --- BROADCAST: عدد المستلمين المتوقع لكل جمهور ---
         if (action === 'broadcast_audience_counts') {
             const counts = {};
+            const details = {};
             for (const audience of Object.keys(BROADCAST_TABLES)) {
-                const recipients = await collectBroadcastRecipients(audience);
-                counts[audience] = recipients.length;
+                const collected = await collectBroadcastRecipients(audience);
+                counts[audience] = collected.recipients.length;
+                details[audience] = {
+                    eligible: collected.eligible,
+                    withoutToken: collected.withoutToken,
+                    duplicateToken: collected.duplicateToken
+                };
             }
 
             let lastSent = null;
@@ -482,7 +575,7 @@ export default async function handler(req, res) {
                 lastSent = lastRows[0];
             }
 
-            return res.status(200).json({ success: true, counts, lastSent });
+            return res.status(200).json({ success: true, counts, details, lastSent });
         }
 
         // --- BROADCAST: إرسال إشعار عام لكل السائقين أو كل الركاب ---
@@ -524,7 +617,8 @@ export default async function handler(req, res) {
                 });
             }
 
-            const recipients = await collectBroadcastRecipients(audience);
+            const collected = await collectBroadcastRecipients(audience);
+            const recipients = collected.recipients;
             if (!recipients.length) {
                 return res.status(200).json({
                     success: true,
@@ -533,7 +627,11 @@ export default async function handler(req, res) {
                     sent: 0,
                     failed: 0,
                     pruned: 0,
-                    message: 'لا يوجد مستلمون لديهم توكن إشعارات مسجَّل حالياً'
+                    eligible: collected.eligible,
+                    withoutToken: collected.withoutToken,
+                    message: collected.eligible
+                        ? `لا يمكن الوصول لأي مستلم: ${collected.withoutToken} حساباً بلا توكن إشعارات مسجَّل (لم يفتح التطبيق بعد أو رفض صلاحية الإشعارات)`
+                        : 'لا يوجد مستلمون مؤهلون لهذا الجمهور'
                 });
             }
 
@@ -546,13 +644,24 @@ export default async function handler(req, res) {
 
             let sent = 0;
             let failed = 0;
+            let skippedByDeadline = 0;
+            let retriedBatches = 0;
             const deadRecipientIds = [];
 
             await runWithConcurrency(batches, 3, async (batch) => {
+                // حماية من قتل الدالة (maxDuration) في منتصف الإرسال
+                if (Date.now() - startedAt > BROADCAST_DEADLINE_MS) {
+                    skippedByDeadline += batch.length;
+                    console.warn('Broadcast deadline reached, skipping batch of', batch.length);
+                    return;
+                }
+
                 try {
-                    const response = await messaging.sendEachForMulticast(
+                    const { response, attempts } = await sendBroadcastBatchWithRetry(
+                        messaging,
                         buildBroadcastMessage(batch.map((r) => r.token), { title, body, broadcastId })
                     );
+                    if (attempts > 1) retriedBatches += 1;
                     sent += response.successCount;
                     failed += response.failureCount;
 
@@ -560,13 +669,12 @@ export default async function handler(req, res) {
                         if (result && result.success) return;
                         const code = (result && result.error && result.error.code) || '';
                         // نُفرّغ فقط التوكنات التي رفضها FCM لسبب يخص التوكن نفسه
-                        if (code === 'messaging/registration-token-not-registered'
-                            || code === 'messaging/invalid-registration-token') {
+                        if (BROADCAST_DEAD_TOKEN_CODES.has(code)) {
                             deadRecipientIds.push(batch[index].id);
                         }
                     });
                 } catch (batchError) {
-                    console.error('Broadcast batch failed:', batchError);
+                    console.error('Broadcast batch failed after retries:', batchError);
                     failed += batch.length;
                 }
             });
@@ -611,6 +719,11 @@ export default async function handler(req, res) {
                 sent,
                 failed,
                 pruned: deadRecipientIds.length,
+                eligible: collected.eligible,
+                withoutToken: collected.withoutToken,
+                duplicateToken: collected.duplicateToken,
+                skippedByDeadline,
+                retriedBatches,
                 durationMs: Date.now() - startedAt,
                 logged
             });
