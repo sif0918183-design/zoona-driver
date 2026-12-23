@@ -30,6 +30,7 @@ DECLARE
     v_held_sum DECIMAL(10,2) := 0;
     v_driver_corrupt_count INT := 0;
     v_orphan_held_count INT := 0;
+    v_zero_held_count INT := 0;
     v_ride_comm_held DECIMAL(10,2) := 0;
 BEGIN
     IF v_current_role IS NULL OR v_current_role NOT IN ('authenticated', 'service_role') THEN
@@ -101,6 +102,13 @@ BEGIN
         RAISE EXCEPTION 'تم اكتشاف سجلات حجز عمولة غير متطابقة أو يتيمة منسوبة لغير السائق المعين للرحلة %', p_ride_id;
     END IF;
 
+    SELECT COUNT(*) INTO v_zero_held_count
+    FROM public.balance_transactions
+    WHERE ride_id = p_ride_id
+      AND driver_id = v_ride.driver_id
+      AND type = 'commission_held'
+      AND amount = 0;
+
     SELECT COUNT(*), COALESCE(SUM(-amount), 0)
     INTO v_held_count, v_held_sum
     FROM public.balance_transactions
@@ -122,6 +130,9 @@ BEGIN
         v_commission := v_held_sum;
     ELSIF v_ride_comm_held > 0 THEN
         RAISE EXCEPTION 'عدم تطابق العمولة المحجوزة بالرحلة (%) مع سجلات الحجز للرحلة %', v_ride_comm_held, p_ride_id;
+    ELSIF v_ride.commission_held_at IS NOT NULL OR v_zero_held_count > 0 THEN
+        -- Acceptance recorded a zero hold, so the fee at acceptance was 0%.
+        v_commission := 0;
     ELSE
         SELECT value INTO v_setting_text
         FROM public.system_settings
@@ -604,6 +615,7 @@ DECLARE
     v_prior_penalty_count INT := 0;
     v_prior_penalty_sum DECIMAL(10,2) := 0;
     v_prior_penalty_corrupt INT := 0;
+    v_zero_held_count INT := 0;
     v_fee_percentage DECIMAL(5,2) := 0;
     v_setting_text TEXT;
 BEGIN
@@ -680,6 +692,13 @@ BEGIN
         RAISE EXCEPTION 'تم اكتشاف معاملات مالية ذات إشارات تالفة للرحلة %', p_ride_id;
     END IF;
 
+    SELECT COUNT(*) INTO v_zero_held_count
+    FROM public.balance_transactions
+    WHERE ride_id = p_ride_id
+      AND driver_id = p_driver_id
+      AND type = 'commission_held'
+      AND amount = 0;
+
     v_ride_comm_held := COALESCE(v_ride.commission_held, 0);
 
     IF v_held_count > 0 OR v_ride_comm_held > 0 THEN
@@ -687,6 +706,9 @@ BEGIN
             RAISE EXCEPTION 'عدم تطابق مجموع سجلات الحجز (%) مع العمولة المحجوزة بالرحلة (%) قبل تطبيق الغرامة للرحلة %', v_held_sum, v_ride_comm_held, p_ride_id;
         END IF;
         v_expected_penalty := v_held_sum;
+    ELSIF v_ride.commission_held_at IS NOT NULL OR v_zero_held_count > 0 THEN
+        -- Acceptance recorded a zero hold, so the fee at acceptance was 0%.
+        v_expected_penalty := 0;
     ELSE
         SELECT value INTO v_setting_text
         FROM public.system_settings
