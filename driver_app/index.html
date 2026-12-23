@@ -1769,30 +1769,62 @@ window.trackaRideApi = async function(action, payload = {}) {
             try {
                 const driverData = JSON.parse(driverDataStr);
                 
-                const localRideId = localStorage.getItem('active_ride_id');
-                const localRideStatus = localStorage.getItem('active_ride_status');
-                
-                if (localRideId && localRideStatus && ['accepted', 'arrived', 'ongoing'].includes(localRideStatus)) {
-                    console.log(' اكتشاف رحلة نشطة من localStorage!');
-                    window.location.href = `active-ride.html?rideId=${localRideId}`;
-                    return;
-                }
-                
-                const { ride: activeRide } = await window.trackaRideApi('get_active_ride');
-                
-                if (activeRide) {
-                    console.log(' اكتشاف رحلة نشطة!');
-                    localStorage.setItem('active_ride_id', activeRide.id);
-                    localStorage.setItem('active_ride_status', activeRide.status);
-                    window.location.href = 'active-ride.html';
-                    return;
-                } else {
+                const ACTIVE_RIDE_STATUSES = ['accepted', 'arrived', 'ongoing'];
+                const clearLocalRideState = () => {
                     localStorage.removeItem('active_ride_id');
                     localStorage.removeItem('active_ride_status');
                     localStorage.removeItem('active_ride_data');
+                };
+
+                // كاسر حلقة التوجيه: عودة حديثة من صفحة الرحلة تفتح الواجهة مباشرة
+                const guardReturnAt = Number(sessionStorage.getItem('tracka_ride_guard_return') || 0);
+                const justReturnedFromRidePage = guardReturnAt > 0 && (Date.now() - guardReturnAt) < 20000;
+                if (guardReturnAt) sessionStorage.removeItem('tracka_ride_guard_return');
+
+                if (justReturnedFromRidePage) {
+                    clearLocalRideState();
+                    console.log('↩️ عودة حديثة من صفحة الرحلة — فتح الواجهة الرئيسية مباشرة');
+                } else {
+                    const localRideId = localStorage.getItem('active_ride_id');
+                    const localRideStatus = localStorage.getItem('active_ride_status');
+
+                    if (localRideId && localRideStatus && ACTIVE_RIDE_STATUSES.includes(localRideStatus)) {
+                        // لا نثق بالحالة المحفوظة وحدها: قد تكون الرحلة أُلغيت أو حُذفت
+                        let storedRide = null;
+                        try {
+                            const { ride } = await window.trackaRideApi('get_ride', { rideId: localRideId });
+                            storedRide = ride;
+                        } catch (verifyErr) {
+                            console.warn('⚠️ تعذر التحقق من الرحلة المحفوظة:', verifyErr.message);
+                        }
+
+                        if (storedRide && ACTIVE_RIDE_STATUSES.includes(storedRide.status)) {
+                            console.log('🚨 رحلة نشطة مؤكدة من الخادم — توجيه لصفحة الرحلة');
+                            window.location.href = `active-ride.html?rideId=${storedRide.id}`;
+                            return;
+                        }
+
+                        console.log('🧹 رحلة محفوظة غير نشطة — تنظيف الحالة المحلية');
+                        clearLocalRideState();
+                    }
+
+                    const { ride: activeRide } = await window.trackaRideApi('get_active_ride');
+
+                    if (activeRide && ACTIVE_RIDE_STATUSES.includes(activeRide.status)) {
+                        console.log('🚨 اكتشاف رحلة نشطة!');
+                        localStorage.setItem('active_ride_id', activeRide.id);
+                        localStorage.setItem('active_ride_status', activeRide.status);
+                        window.location.href = `active-ride.html?rideId=${activeRide.id}`;
+                        return;
+                    }
+
+                    clearLocalRideState();
                 }
             } catch (e) {
                 console.error('خطأ في فحص الرحلة النشطة:', e);
+                localStorage.removeItem('active_ride_id');
+                localStorage.removeItem('active_ride_status');
+                localStorage.removeItem('active_ride_data');
             }
         }
         

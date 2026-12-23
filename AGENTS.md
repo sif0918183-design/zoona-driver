@@ -39,3 +39,21 @@
   the real modules and generating sessions with `generateToken`.
 - SQL migrations can be validated in `postgres:16-alpine` after creating the
   `anon` / `authenticated` / `service_role` roles and minimal table stubs.
+
+## Ride gatekeepers (passenger + driver)
+A passenger/driver must never be able to get stuck on a white "loading ride" page.
+Rules that keep the two gatekeepers in sync:
+
+- `index.html` may redirect to the active-ride page **only** for
+  `accepted` / `arrived` / `ongoing`. Pending states (`searching`,
+  `awaiting_driver_acceptance`) are rendered by the app itself; redirecting them
+  creates an infinite ping-pong with the ride page.
+- Never trust `localStorage.active_ride_status`: the ride page and the app both
+  re-verify the ride with `get_ride` before redirecting. Any API error
+  (404 deleted ride, 401 expired session, network) must fall through to the app.
+- The ride page exits via `exitToApp()` on every failure path, which clears the
+  local ride state and sets `sessionStorage.tracka_ride_guard_return`; `index.html`
+  skips one redirect when that flag is fresh, which breaks the loop.
+- Ride data must load independently of Google Maps: maps are frequently blocked
+  in Sudan, and the loading overlay must not depend on `initMap` running.
+- A watchdog timer on the ride page releases the user if data never arrives.

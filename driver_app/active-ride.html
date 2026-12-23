@@ -280,60 +280,95 @@ window.trackaRideApi = async function(action, payload = {}) {
         let routeRendered = false;
         let currentRideData = null;
 
+        // لا نُبقي السائق على صفحة لا تعمل: أي فشل في الحارس يعيده للواجهة الرئيسية
+        // مع تنظيف حالة الرحلة وكسر حلقة التوجيه مع الصفحة الرئيسية.
+        function exitToApp(reason) {
+            console.warn('↩️ مغادرة صفحة الرحلة:', reason || '');
+            try {
+                localStorage.removeItem('active_ride_id');
+                localStorage.removeItem('active_ride_status');
+                localStorage.removeItem('active_ride_data');
+                sessionStorage.setItem('tracka_ride_guard_return', String(Date.now()));
+            } catch (e) {
+                console.warn('⚠️ تعذر تنظيف حالة الرحلة المحلية:', e);
+            }
+            window.location.replace('index.html');
+        }
+
         document.addEventListener('DOMContentLoaded', async function() {
             // إن انتهت الجلسة نعيد السائق لواجهة تسجيل الدخول بدل عرض واجهة معطلة
             if (window.TrackaSession && !TrackaSession.guardPage('driver', { redirectUrl: 'index.html' })) return;
 
-            const urlParams = new URLSearchParams(window.location.search);
-            currentRideId = urlParams.get('rideId');
+            const ACTIVE_RIDE_STATUSES = ['accepted', 'arrived', 'ongoing'];
+            let gatePassed = false;
 
-            const driverData = localStorage.getItem('tarhal_driver');
-            if (driverData) {
-                currentDriverId = JSON.parse(driverData).id;
-            }
+            try {
+                const urlParams = new URLSearchParams(window.location.search);
+                currentRideId = urlParams.get('rideId');
 
-            // =====================================================
-            // نظام الحارس (Gatekeeper) - Strict Lockdown
-            // التحقق من أن الرحلة لا تزال نشطة
-            // =====================================================
-            
-            if (currentRideId) {
-                // Check if ride is still active in database
-                const { ride: rideData } = await window.trackaRideApi('get_ride', { rideId: currentRideId });
-                
-                if (!rideData || !['accepted', 'arrived', 'ongoing'].includes(rideData.status)) {
-                    // Ride is no longer active - redirect to dashboard
-                    console.log('⚠️ الرحلة لم تعد نشطة، توجيه للرئيسية');
-                    localStorage.removeItem('active_ride_id');
-                    localStorage.removeItem('active_ride_status');
-                    window.location.href = 'index.html';
+                const driverData = localStorage.getItem('tarhal_driver');
+                if (driverData) {
+                    try {
+                        currentDriverId = JSON.parse(driverData).id;
+                    } catch (parseErr) {
+                        console.warn('⚠️ تعذر قراءة بيانات السائق المحلية:', parseErr);
+                    }
+                }
+
+                if (!currentRideId) {
+                    exitToApp('missing_ride_id');
                     return;
                 }
-                
-                // Verify this driver owns this ride
-                if (rideData.driver_id !== currentDriverId) {
-                    console.log('⚠️ هذه الرحلة ليست لهذا السائق');
-                    window.location.href = 'index.html';
+
+                // =====================================================
+                // نظام الحارس (Gatekeeper) - Strict Lockdown
+                // التحقق من أن الرحلة لا تزال نشطة
+                // =====================================================
+                let rideData = null;
+                try {
+                    const result = await window.trackaRideApi('get_ride', { rideId: currentRideId });
+                    rideData = result.ride;
+                } catch (verifyErr) {
+                    // 404 (رحلة محذوفة) أو 401 (جلسة منتهية) أو خطأ شبكة
+                    console.warn('⚠️ تعذر جلب الرحلة:', verifyErr.message);
+                }
+
+                if (!rideData || !ACTIVE_RIDE_STATUSES.includes(rideData.status)) {
+                    exitToApp(`ride_not_active:${rideData?.status || 'missing'}`);
                     return;
                 }
-                
+
+                if (String(rideData.driver_id || '') !== String(currentDriverId || '')) {
+                    exitToApp('not_ride_owner');
+                    return;
+                }
+
                 console.log('✅ تم التحقق من الرحلة النشطة');
-            }
-            // =====================================================
-            // نهاية نظام الحارس
-            // =====================================================
-
-            // الحصول على الموقع الأولي فوراً
-            if (navigator.geolocation) {
-                navigator.geolocation.getCurrentPosition((position) => {
-                    initialPosition = { lat: position.coords.latitude, lng: position.coords.longitude };
-                }, (err) => console.warn("❌ تحديد الموقع الأولي فشل", err), { enableHighAccuracy: true });
+                // =====================================================
+                // نهاية نظام الحارس
+                // =====================================================
+                gatePassed = true;
+            } catch (error) {
+                console.error('❌ خطأ في تهيئة صفحة الرحلة:', error);
+                exitToApp('init_error');
+                return;
             }
 
-            if (currentRideId) {
+            if (!gatePassed) return;
+
+            // بعد تأكيد الرحلة النشطة: أي خطأ هنا لا يجوز أن يُخرج السائق من رحلته
+            try {
+                if (navigator.geolocation) {
+                    navigator.geolocation.getCurrentPosition((position) => {
+                        initialPosition = { lat: position.coords.latitude, lng: position.coords.longitude };
+                    }, (err) => console.warn("❌ تحديد الموقع الأولي فشل", err), { enableHighAccuracy: true });
+                }
+
                 loadGoogleMaps();
                 await fetchRideDetails();
                 initRealtime();
+            } catch (postGateError) {
+                console.error('⚠️ خطأ بعد التحقق من الرحلة (سيُعاد المحاولة بالاستطلاع):', postGateError);
             }
         });
 
