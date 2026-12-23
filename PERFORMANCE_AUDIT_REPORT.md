@@ -45,3 +45,54 @@
 - **PWA Validation:** Successfully passed Lighthouse-style checks for Service Worker registration and manifest validity.
 - **WebView Simulation:** Verified that `FlutterBridge` correctly falls back to standard `postMessage` when the `inappwebview` handler is missing.
 - **Manual Audit:** Console logs confirm that Google Maps tiles are no longer being stored in the PWA cache.
+
+## 6. Vercel Hobby CPU Audit (Dec 2026)
+
+### Root cause
+Static hosting is not the problem. The pause was caused by serverless function CPU:
+the apps polled `/api/*` continuously while a page was open.
+
+| Source | Old interval | Approx. calls/day at 300 rides/day |
+|---|---:|---:|
+| Driver heartbeat | 20 s | 216,000 |
+| Driver limousine contract | 30 s | 144,000 |
+| Driver limousine funding | 30 s | 144,000 |
+| Passenger limousine contract | 30 s | 240,000 |
+| Driver active-ride status | 8 s | 33,750 |
+| Passenger active-ride status | 3 s | 90,000 |
+| Passenger driver-acceptance loop | 1 s | 36,000 |
+| Passenger search watchdog | 5 s | 7,200 |
+| Normal ride actions | per event | ~4,500 |
+| **Total** | | **~915,000/day (~27M/month)** |
+
+At 30-60 ms CPU per invocation this is roughly 230-580 CPU-hours/month. The
+Hobby allowance is about 4 CPU-hours/month, so the pause is expected.
+
+### Changes
+- Driver heartbeat: 20 s -> 6 h. `driver_locations.online_until` keeps dispatch
+  eligibility between beats.
+- Limousine contract/funding: 30 s polling -> direct Supabase RPC, refreshed
+  every 5-10 min and on focus/visibility.
+- Ride status: Realtime is primary. The 60 s watchdog calls the direct
+  `get_my_ride_status` RPC and only runs after 2 min without Realtime.
+- Driver acceptance: 1 s polling loop -> `waitForRideDecision` (Realtime +
+  direct RPC fallback).
+- Driver balance: 20 s polling -> 5 min fallback with focus refresh.
+
+### Expected result
+| Metric | Before | After |
+|---|---:|---:|
+| Vercel function calls | ~27-35M/month | ~150-300k/month |
+| Vercel Fluid Active CPU | ~230-580 h/month | ~1-4.5 h/month |
+| Periodic `/api` calls | continuous | zero |
+
+The remaining Vercel calls are real user actions: auth, create/accept/cancel
+ride, push, travel platform, admin, and limousine actions.
+
+### Next limits to watch (Supabase free)
+- 500 MB database: rides and notifications grow fastest; archive old notification
+  rows during the pilot.
+- 5 GB egress: passenger `driver_locations` polling every 4 s during a ride is
+  the largest read; convert it to Realtime if egress approaches the limit.
+- 200 concurrent Realtime connections: 300 drivers plus passengers can exceed
+  this at peak; monitor and upgrade to Pro if needed.
