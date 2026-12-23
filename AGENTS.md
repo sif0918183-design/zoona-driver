@@ -28,6 +28,19 @@
 - Category ladder (SQL + JS must stay identical): tuktuk 0, economy 1,
   comfort/family 2, minibus/suv/vip 3, pickup 4.
 
+## Vercel Hobby traffic budget
+- Every periodic timer must read Supabase directly (RPC/table), never `/api/*`.
+  The Hobby account was paused for Fluid Active CPU after 20s heartbeats and
+  3-30s polling of limousine/ride state.
+- Driver heartbeat is 6h; `driver_locations.online_until` keeps dispatch
+  eligibility between beats.
+- Realtime is the primary ride-status path. The 60s watchdogs call
+  `get_my_ride_status` and only act when Realtime has been silent for 2 min.
+- Limousine contract/funding reads use `get_my_limousine_contract` and
+  `get_my_limousine_funding` (security definer, session-scoped).
+- Function CPU, not static hosting, is the binding Hobby limit (4h/month).
+  Measure it in the Vercel dashboard after any change that adds API calls.
+
 ## Deployment checks
 - Vault secrets needed by the limousine push trigger: `tracka_limo_cron_secret`,
   `tracka_limo_vercel_bypass_secret`; the trigger base URL must match the

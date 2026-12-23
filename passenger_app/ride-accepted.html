@@ -310,6 +310,8 @@ window.trackaRideApi = async function(action, payload = {}) {
         let routeRendered = false;
         let driverLocationChannel = null;
         let pollingInterval = null;
+        let rideStatusPollInterval = null;
+        let lastRideRealtimeAt = 0;
         let driverLocationBroadcastChannel = null;
         let supabaseAdmin = null;
 
@@ -352,23 +354,32 @@ window.trackaRideApi = async function(action, payload = {}) {
         }
 
         // ==============================================
-        // استطلاع حالة الرحلة بشكل دوري عالي التردد
+        // حارس احتياطي لحالة الرحلة
+        // Realtime هو المسار الأساسي. هذا الفحص يعمل مرة كل دقيقة
+        // فقط إذا لم تصل أي تحديثات Realtime خلال آخر دقيقتين.
         // ==============================================
         function startRideStatusPolling() {
-            console.log('🔄 بدء الاستطلاع الدوري عالي التردد لحالة الرحلة...');
-            setInterval(async () => {
-                if (!currentRideId) return;
+            if (rideStatusPollInterval) return;
+            console.log('🛡️ بدء الحارس الاحتياطي لحالة الرحلة...');
+            rideStatusPollInterval = setInterval(async () => {
+                if (!currentRideId || document.hidden) return;
+                if (Date.now() - lastRideRealtimeAt < 2 * 60 * 1000) return;
                 try {
-                    const db = supabaseAdmin || tarhalDB;
-                    const { ride: data } = await window.trackaRideApi('get_ride_status', { rideId: currentRideId });
-                    if (data && data.status) {
-                        console.log('🔄 استطلاع حالة الرحلة الدوري:', data.status);
-                        updateStatusUI(data.status);
+                    const { data, error } = await tarhalDB.rpc('get_my_ride_status', { p_ride_id: currentRideId });
+                    if (error) throw error;
+                    const dataRide = data && data.ride;
+                    if (dataRide && dataRide.status) {
+                        console.log('🛡️ فحص احتياطي لحالة الرحلة:', dataRide.status);
+                        updateStatusUI(dataRide.status);
+                        if (['completed', 'cancelled_by_customer', 'cancelled_by_driver', 'cancelled'].includes(dataRide.status)) {
+                            clearInterval(rideStatusPollInterval);
+                            rideStatusPollInterval = null;
+                        }
                     }
                 } catch (e) {
-                    console.warn('⚠️ خطأ في استطلاع حالة الرحلة الدوري:', e);
+                    console.warn('⚠️ خطأ في الحارس الاحتياطي لحالة الرحلة:', e);
                 }
-            }, 3000);
+            }, 60000);
         }
 
         // ==============================================
@@ -1094,9 +1105,16 @@ window.trackaRideApi = async function(action, payload = {}) {
                     filter: `id=eq.${currentRideId}`
                 }, (payload) => {
                     console.log('🔄 تحديث الرحلة:', payload.new.status);
+                    lastRideRealtimeAt = Date.now();
                     updateStatusUI(payload.new.status);
                 })
-                .subscribe();
+                .subscribe((status) => {
+                    if (status === 'SUBSCRIBED') {
+                        lastRideRealtimeAt = Date.now();
+                    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                        startRideStatusPolling();
+                    }
+                });
         }
 
         // ==============================================

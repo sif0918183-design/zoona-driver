@@ -2483,6 +2483,7 @@ let gpsRetryCount = 0;
 let currentRideId = null;
 let rideStatusInterval = null;
 let passengerRealtimeChannel = null;
+let passengerRealtimeAt = 0;
 let triedDriverIds = new Set();
 
 // Vehicle Prices
@@ -3342,6 +3343,7 @@ function initRealtime() {
             table: 'rides',
             filter: `passenger_id=eq.${currentUser.id}`
         }, (payload) => {
+            passengerRealtimeAt = Date.now();
             console.log('🚗 Ride update received:', payload);
             const ride = payload.new;
 
@@ -3361,7 +3363,13 @@ function initRealtime() {
                 handleDriverRejection(ride.id);
             }
         })
-        .subscribe();
+        .subscribe((status) => {
+            if (status === 'SUBSCRIBED') {
+                passengerRealtimeAt = Date.now();
+            } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                if (currentRideId) startRideStatusPolling(currentRideId);
+            }
+        });
 }
 
 async function checkForActiveRide() {
@@ -4440,16 +4448,15 @@ function calculateRidePrice() {
 
 async function confirmRide() {
     try {
-        const limoToken=localStorage.getItem('session_token')||localStorage.getItem('tarhal_session_token')||'';
-        const limoRes=await fetch('/api/travel-platform?module=limousine',{method:'POST',headers:{'Content-Type':'application/json','Authorization':limoToken?'Bearer '+limoToken:''},body:JSON.stringify({action:'get_active_contract'})});
-        const limoData=await limoRes.json();
-        if(limoRes.ok&&limoData.success&&limoData.contract){
+        const {data:limoData}=await tarhalDB.rpc('get_my_limousine_contract');
+        if(limoData&&limoData.contract){
             showNotification('لديك عقد ليموزين سارٍ. لا يمكنك طلب رحلة داخلية حتى انتهاء العقد.','error');
             return;
         }
     } catch(e) {
-        showNotification('تعذر التحقق من حالة عقد الليموزين. حاول مرة أخرى.','error');
-        return;
+        // The create-ride API is the authoritative check; do not block the
+        // passenger if the read-only pre-check is temporarily unavailable.
+        console.warn('Limousine contract pre-check unavailable:', e);
     }
     if (!selectedVehicleType || !destinationPosition || !currentRoute) {
         showNotification('الرجاء تحديد الوجهة واختيار نوع المركبة', 'warning');
@@ -4568,6 +4575,7 @@ async function confirmRide() {
         localStorage.setItem('tarhal_current_ride_id', rideId);
         localStorage.setItem('is_searching', 'true');
         localStorage.setItem('ride_request_id', ride.request_id || requestId);
+        startRideStatusPolling(rideId);
 
         // ============================================
         // نظام البحث الجغرافي المتسلسل التدريجي (3 -> 6 -> 10 كم)
@@ -4590,6 +4598,86 @@ async function confirmRide() {
         document.getElementById('ride-loading-overlay').classList.add('hidden');
     }
 }
+
+// Waits for a driver decision without polling the Vercel API. Realtime is the
+// primary signal; a direct Supabase RPC is the fallback when Realtime is silent.
+async function waitForRideDecision(rideId, timeoutMs, onTick, shouldAbort) {
+    return new Promise((resolve) => {
+        let settled = false;
+        let channel = null;
+        let fallbackTimer = null;
+        let countdownTimer = null;
+        let timeoutTimer = null;
+        const startedAt = Date.now();
+
+        const cleanup = () => {
+            if (timeoutTimer) clearTimeout(timeoutTimer);
+            if (fallbackTimer) clearInterval(fallbackTimer);
+            if (countdownTimer) clearInterval(countdownTimer);
+            if (channel) { try { tarhalDB.removeChannel(channel); } catch (e) {} }
+        };
+
+        const finish = (result) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve(result);
+        };
+
+        const decideFromRide = (ride) => {
+            if (!ride) return;
+            if (['accepted', 'arrived', 'ongoing'].includes(ride.status)) {
+                finish({ status: 'accepted', ride });
+            } else if (ride.status === 'cancelled_by_driver' || ride.driver_rejected === true) {
+                finish({ status: 'rejected', ride });
+            }
+        };
+
+        const check = async () => {
+            if (settled) return;
+            try {
+                const { data, error } = await tarhalDB.rpc('get_my_ride_status', { p_ride_id: rideId });
+                if (error) throw error;
+                decideFromRide(data && data.ride);
+            } catch (e) {
+                console.warn('Ride decision check failed:', e);
+            }
+        };
+
+        timeoutTimer = setTimeout(async () => {
+            await check();
+            finish({ status: 'timeout' });
+        }, timeoutMs);
+
+        channel = tarhalDB
+            .channel(`ride-decision-${rideId}`)
+            .on('postgres_changes', {
+                event: 'UPDATE',
+                schema: 'public',
+                table: 'rides',
+                filter: `id=eq.${rideId}`
+            }, (payload) => decideFromRide(payload.new))
+            .subscribe((status) => {
+                if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') check();
+            });
+
+        check();
+        fallbackTimer = setInterval(check, 10000);
+
+        countdownTimer = setInterval(() => {
+            if (shouldAbort && shouldAbort()) {
+                finish({ status: 'aborted' });
+                return;
+            }
+            if (onTick) {
+                const left = Math.max(0, Math.ceil((timeoutMs - (Date.now() - startedAt)) / 1000));
+                onTick(left);
+            }
+        }, 1000);
+        if (onTick) onTick(Math.ceil(timeoutMs / 1000));
+    });
+}
+
 
 // دالة البحث المتسلسل عن السائقين (3 -> 6 -> 10 كم بالتتالي)
 async function runSequentialSearch(rideId, requestId, basePrice, totalPrice, distance) {
@@ -4724,54 +4812,26 @@ async function runSequentialSearch(rideId, requestId, basePrice, totalPrice, dis
             document.getElementById('current-driver-name').textContent = `السائق: سائق تراكا ${driverCounter}`;
             document.getElementById('current-driver-vehicle').textContent = `نوع المركبة: ${VEHICLE_PRICES[selectedVehicleType].name}`;
 
-            // Wait up to 40 seconds for driver to accept
-            let driverAccepted = false;
-            let driverRejected = false;
+            // Wait up to 40 seconds for driver acceptance. Realtime is the
+            // primary signal; the helper falls back to a direct Supabase RPC.
+            const decision = await waitForRideDecision(
+                rideId,
+                40000,
+                (left) => {
+                    loadingText.innerHTML = `<i class="ph-bold ph-clock ph-spin" style="display: inline-block;"></i> في انتظار السائق... (${left} ثانية)`;
+                },
+                () => localStorage.getItem('is_searching') !== 'true'
+            );
 
-            for (let sec = 40; sec > 0; sec--) {
-                // If passenger cancelled the search, break out completely
-                if (localStorage.getItem('is_searching') !== 'true') {
-                    console.log('[SequentialSearch] Search cancelled by passenger.');
-                    return;
-                }
-                
-                loadingText.innerHTML = `<i class="ph-bold ph-clock ph-spin" style="display: inline-block;"></i> في انتظار السائق... (${sec} ثانية)`;
-                
-                // Fetch current status
-                try {
-                    const { ride: currentRide } = await window.trackaRideApi('get_ride_status', { rideId });
+            if (decision.status === 'aborted') {
+                console.log('[SequentialSearch] Search cancelled by passenger.');
+                return;
+            }
 
-                    if (currentRide) {
-                        if (['accepted', 'arrived', 'ongoing'].includes(currentRide.status)) {
-                            driverAccepted = true;
-                            window.rideAcceptedProcessed = true;
-                            break;
-                        } else if (currentRide.status === 'cancelled_by_driver' || currentRide.driver_rejected === true) {
-                            driverRejected = true;
-                            break;
-                        }
-                    }
-                } catch (e) {
-                    console.warn(e);
-                }
-                
-                await new Promise(resolve => setTimeout(resolve, 1000));
-            }
-            
-            // Accept may land between the last poll and the timeout.
-            if (!driverAccepted) {
-                try {
-                    const { ride: latestRide } = await window.trackaRideApi('get_ride_status', { rideId });
-                    if (latestRide && ['accepted', 'arrived', 'ongoing'].includes(latestRide.status)) {
-                        driverAccepted = true;
-                        window.rideAcceptedProcessed = true;
-                    }
-                } catch (e) {
-                    console.warn(e);
-                }
-            }
+            const driverAccepted = decision.status === 'accepted';
 
             if (driverAccepted) {
+                window.rideAcceptedProcessed = true;
                 console.log('🎉 Driver accepted the ride!');
                 localStorage.removeItem('is_searching');
                 window.location.href = `ride-accepted.html?id=${rideId}`;
@@ -4805,27 +4865,33 @@ async function runSequentialSearch(rideId, requestId, basePrice, totalPrice, dis
     }
 }
 
-// دالة جديدة لمراقبة حالة الرحلة
+// حارس احتياطي للبحث: Realtime هو المسار الأساسي، ولا نستدعي الـ API
+// إلا إذا لم تصل أي تحديثات Realtime خلال آخر دقيقتين.
 function startRideStatusPolling(rideId) {
     if (rideStatusInterval) clearInterval(rideStatusInterval);
 
     rideStatusInterval = setInterval(async () => {
-        if (!rideId) return;
+        if (!rideId || document.hidden) return;
+        if (Date.now() - passengerRealtimeAt < 2 * 60 * 1000) return;
 
         try {
-            const { ride: data } = await window.trackaRideApi('get_ride_status', { rideId });
+            const { data, error } = await tarhalDB.rpc('get_my_ride_status', { p_ride_id: rideId });
+            if (error) throw error;
+            const dataRide = data && data.ride;
+            if (!dataRide) return;
 
-            console.log(`🔍 Polling status for ride ${rideId}: ${data.status}`);
+            console.log(`🔍 Watchdog status for ride ${rideId}: ${dataRide.status}`);
 
-            if (data && ['accepted', 'arrived', 'ongoing'].includes(data.status)) {
-                console.log('✅ Polling: Ride accepted/active, redirecting...');
+            if (['accepted', 'arrived', 'ongoing'].includes(dataRide.status)) {
+                console.log('✅ Watchdog: Ride accepted/active, redirecting...');
                 clearInterval(rideStatusInterval);
+                rideStatusInterval = null;
                 window.location.href = `ride-accepted.html?id=${rideId}`;
             }
         } catch (err) {
-            console.error('Polling error:', err);
+            console.error('Ride status watchdog error:', err);
         }
-    }, 5000);
+    }, 60000);
 }
 
 // دالة لإعادة تعيين واجهة طلب الرحلة
@@ -5571,15 +5637,14 @@ document.getElementById('complaints-modal').addEventListener('click', function(e
     panel.querySelector('button').onclick=()=>overlay.remove();overlay.appendChild(panel);document.body.appendChild(overlay);
   }
   async function refreshLimoContract(){
-    const token=localStorage.getItem('session_token')||localStorage.getItem('tarhal_session_token')||'';
     const role=location.pathname.includes('/driver_app/')?'driver':'passenger';
     const user=(()=>{try{return JSON.parse(localStorage.getItem(role==='driver'?'tarhal_driver':'tarhal_customer')||'null')}catch(e){return null}})();
     if(!user?.id)return;
     try{
-      const res=await fetch('/api/travel-platform?module=limousine',{method:'POST',headers:{'Content-Type':'application/json','Authorization':token?'Bearer '+token:''},body:JSON.stringify({action:'get_active_contract'})});
-      const data=await res.json();
-      if(!res.ok||!data.success)return;
-      const c=data.contract;
+      // Direct Supabase RPC; no Vercel invocation on this periodic path.
+      const {data,error}=await tarhalDB.rpc('get_my_limousine_contract');
+      if(error)throw error;
+      const c=data&&data.contract;
       const toggle=document.getElementById('toggle-online-btn');
       const search=document.getElementById('confirm-ride-btn');
       if(toggle){toggle.disabled=!!c;toggle.title=c?'لا يمكن تفعيل وضع العمل أثناء سريان عقد الليموزين':'';}
@@ -5603,7 +5668,11 @@ document.getElementById('complaints-modal').addEventListener('click', function(e
     }catch(e){console.warn('Active limousine contract check failed:',e);}
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',refreshLimoContract);else refreshLimoContract();
-  setInterval(refreshLimoContract,30000);
+  // Direct Supabase RPC: 10-minute safety refresh plus immediate refresh when
+  // the passenger returns to the app. The create-ride API still enforces this.
+  setInterval(()=>{if(!document.hidden)refreshLimoContract();},10*60*1000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshLimoContract();});
+  window.addEventListener('focus',refreshLimoContract);
 })();
 </script>
 <script>window.TRACKA_PWA_APP = 'passenger';</script>

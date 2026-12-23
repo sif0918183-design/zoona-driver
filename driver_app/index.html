@@ -1389,6 +1389,11 @@ window.trackaRideApi = async function(action, payload = {}) {
     let workModeDurationHours = 8;
     let currentFCMToken = null;
 
+    // Dispatch currently accepts a driver while driver_locations.last_seen is
+    // within 24 hours. Six hours keeps a wide safety margin while removing the
+    // old 20-second heartbeat entirely.
+    const DRIVER_HEARTBEAT_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
     // ============================================
     // Flutter Bridge
     // ============================================
@@ -1742,6 +1747,7 @@ window.trackaRideApi = async function(action, payload = {}) {
 
     let locationUpdateInterval = null;
     let balancePollingInterval = null;
+    let balanceRefreshBound = false;
     let driverRealtimeChannel = null;
 
     // Initialize
@@ -1866,13 +1872,25 @@ window.trackaRideApi = async function(action, payload = {}) {
         
         refreshDriverBalance();
         
+        // Balance changes are also pushed through BroadcastChannel/message;
+        // this slow refresh is only a safety net.
         balancePollingInterval = setInterval(() => {
-            if (currentDriver && currentDriver.id) {
+            if (!document.hidden && currentDriver && currentDriver.id) {
                 refreshDriverBalance();
             }
-        }, 10000);
-        
-        console.log(' Balance polling started');
+        }, 5 * 60 * 1000);
+
+        if (!balanceRefreshBound) {
+            balanceRefreshBound = true;
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden && currentDriver && currentDriver.id) refreshDriverBalance();
+            });
+            window.addEventListener('focus', () => {
+                if (currentDriver && currentDriver.id) refreshDriverBalance();
+            });
+        }
+
+        console.log(' Balance refresh started');
     }
     
     function stopBalancePolling() {
@@ -2658,27 +2676,37 @@ window.trackaRideApi = async function(action, payload = {}) {
 
     async function checkDriverLimoFunding() {
         if (!currentDriver || !currentDriver.id) return;
-        if (!limoFundingRefreshTimer) limoFundingRefreshTimer = setInterval(checkDriverLimoFunding, 30000);
         try {
-            const token = localStorage.getItem('session_token') || localStorage.getItem('tarhal_session_token') || '';
-            const response = await fetch('/api/travel-platform?module=limousine', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Authorization': token ? 'Bearer ' + token : '' },
-                body: JSON.stringify({ action: 'list_driver_funding', driverId: currentDriver.id })
-            });
-            const data = await response.json();
+            // Direct Supabase RPC: the limousine tables are service-role only,
+            // so this returns just the current driver's pending funding rows.
+            const { data, error } = await tarhalDB.rpc('get_my_limousine_funding');
+            if (error) throw error;
+
+            const payload = data || {};
             const card = document.getElementById('driver-limo-funding-notice');
-            const item = (data.funding || [])[0];
-            if (!response.ok || !data.success || !card) return;
+            const item = (payload.funding || [])[0];
+            if (!card) return;
             if (!item) { card.classList.add('hidden'); limoFundingDeadline = null; return; }
             limoFundingDeadline = item.funding_deadline;
             document.getElementById('driver-limo-funding-required').textContent = Math.round(Number(item.commission_due || 0)).toLocaleString('en-US') + ' ج.س';
-            document.getElementById('driver-limo-funding-balance').textContent = Math.round(Number(data.balance || 0)).toLocaleString('en-US') + ' ج.س';
+            document.getElementById('driver-limo-funding-balance').textContent = Math.round(Number(payload.balance || 0)).toLocaleString('en-US') + ' ج.س';
             card.classList.remove('hidden');
             updateDriverLimoFundingClock();
             if (!limoFundingClockTimer) limoFundingClockTimer = setInterval(updateDriverLimoFundingClock, 1000);
         } catch (error) { console.warn('Limousine funding reminder unavailable:', error); }
     }
+
+    // Safety refresh only: this is a direct Supabase RPC, not a Vercel call.
+    // Focus/visibility events do the useful refreshes; the timer covers a
+    // driver who keeps the app open on the same screen for a long time.
+    if (!limoFundingRefreshTimer) {
+        limoFundingRefreshTimer = setInterval(() => {
+            if (!document.hidden && currentDriver && currentDriver.id) checkDriverLimoFunding();
+        }, 10 * 60 * 1000);
+    }
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && currentDriver && currentDriver.id) checkDriverLimoFunding();
+    });
 
     function updateDriverLimoFundingClock() {
         const timer = document.getElementById('driver-limo-funding-timer');
@@ -3200,6 +3228,7 @@ window.trackaRideApi = async function(action, payload = {}) {
             this.lastPosition = null;
             this.lastActivationError = null;
             this.forceStop = false;
+            this.visibilityHandler = null;
             
             console.log(` Forever Online Manager created for driver: ${this.driverId}`);
         }
@@ -3413,6 +3442,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                     .from('driver_locations')
                     .update({
                         last_seen: now,
+                        online_until: this.computeOnlineUntil(),
                         updated_at: now
                     })
                     .eq('driver_id', this.driverId)
@@ -3455,6 +3485,10 @@ window.trackaRideApi = async function(action, payload = {}) {
                     return;
                 }
 
+                // Do not spend battery or network while the app is backgrounded;
+                // the visibility handler refreshes immediately on return.
+                if (document.hidden) return;
+
                 try {
                     const success = await this.updateLastSeen();
                     if (success) {
@@ -3473,7 +3507,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                     console.error('❌ Heartbeat error:', error);
                     this.reconnectAttempts++;
                 }
-            }, 20000);
+            }, DRIVER_HEARTBEAT_INTERVAL_MS);
         }
 
         startLocationWatch() {
@@ -3527,7 +3561,7 @@ window.trackaRideApi = async function(action, payload = {}) {
         startConnectionWatchdog() {
             if (this.watchdogInterval) clearInterval(this.watchdogInterval);
             this.watchdogInterval = setInterval(async () => {
-                if (!this.isActive || this.forceStop) return;
+                if (!this.isActive || this.forceStop || document.hidden) return;
                 
                 try {
                     const { data, error } = await tarhalDB
@@ -3545,7 +3579,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                     console.warn('⚠️ Connection test failed');
                     await this.recoverConnection();
                 }
-            }, 60000);
+            }, 10 * 60 * 1000);
         }
 
         async recoverConnection() {
@@ -3582,6 +3616,15 @@ window.trackaRideApi = async function(action, payload = {}) {
                         .catch(err => console.warn('⚠️ Focus recovery failed:', err.message));
                 }
             });
+
+            if (!this.visibilityHandler) {
+                this.visibilityHandler = () => {
+                    if (!document.hidden && this.isActive && !this.forceStop) {
+                        this.updateLastSeen().catch(err => console.warn('⚠️ Visibility heartbeat failed:', err.message));
+                    }
+                };
+                document.addEventListener('visibilitychange', this.visibilityHandler);
+            }
 
             window.addEventListener('online', () => {
                 if (this.isActive && !this.forceStop) {
@@ -3670,16 +3713,15 @@ window.trackaRideApi = async function(action, payload = {}) {
 
         if (!driverWorkMode) {
             try {
-                const limoToken=localStorage.getItem('session_token')||localStorage.getItem('tarhal_session_token')||'';
-                const limoRes=await fetch('/api/travel-platform?module=limousine',{method:'POST',headers:{'Content-Type':'application/json','Authorization':limoToken?'Bearer '+limoToken:''},body:JSON.stringify({action:'get_active_contract'})});
-                const limoData=await limoRes.json();
-                if(limoRes.ok&&limoData.success&&limoData.contract){
+                const {data:limoData}=await tarhalDB.rpc('get_my_limousine_contract');
+                if(limoData&&limoData.contract){
                     showNotification('لا يمكنك تفعيل وضع العمل أثناء سريان عقد الليموزين.','error');
                     return;
                 }
             } catch(e) {
-                showNotification('تعذر التحقق من حالة عقد الليموزين. حاول مرة أخرى قبل تفعيل وضع العمل.','error');
-                return;
+                // driver_work_mode API re-checks this server-side; do not block
+                // the toggle if the read-only pre-check is unavailable.
+                console.warn('Limousine contract pre-check unavailable:', e);
             }
             console.log(' Activating DRIVER ONLINE mode...');
             
@@ -4356,15 +4398,14 @@ window.trackaRideApi = async function(action, payload = {}) {
     panel.querySelector('button').onclick=()=>overlay.remove();overlay.appendChild(panel);document.body.appendChild(overlay);
   }
   async function refreshLimoContract(){
-    const token=localStorage.getItem('session_token')||localStorage.getItem('tarhal_session_token')||'';
     const role=location.pathname.includes('/driver_app/')?'driver':'passenger';
     const user=(()=>{try{return JSON.parse(localStorage.getItem(role==='driver'?'tarhal_driver':'tarhal_customer')||'null')}catch(e){return null}})();
     if(!user?.id)return;
     try{
-      const res=await fetch('/api/travel-platform?module=limousine',{method:'POST',headers:{'Content-Type':'application/json','Authorization':token?'Bearer '+token:''},body:JSON.stringify({action:'get_active_contract'})});
-      const data=await res.json();
-      if(!res.ok||!data.success)return;
-      const c=data.contract;
+      // Direct Supabase RPC; no Vercel invocation on this periodic path.
+      const {data,error}=await tarhalDB.rpc('get_my_limousine_contract');
+      if(error)throw error;
+      const c=data&&data.contract;
       if(c&&window.__limoForcedOfflineContractId!==c.id){
         window.__limoForcedOfflineContractId=c.id;
         try{if(typeof foreverOnlineManager!=='undefined'&&foreverOnlineManager){await foreverOnlineManager.deactivate();foreverOnlineManager=null;}}catch(e){console.warn('Could not stop driver work mode for limousine contract:',e);}
@@ -4401,7 +4442,11 @@ window.trackaRideApi = async function(action, payload = {}) {
     }catch(e){console.warn('Active limousine contract check failed:',e);}
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',refreshLimoContract);else refreshLimoContract();
-  setInterval(refreshLimoContract,30000);
+  // Direct Supabase RPC: 5-minute safety refresh, plus immediate refresh when
+  // the driver returns to the app. No 30-second Vercel polling.
+  setInterval(()=>{if(!document.hidden)refreshLimoContract();},5*60*1000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshLimoContract();});
+  window.addEventListener('focus',refreshLimoContract);
 })();
 </script>
 <script>window.TRACKA_PWA_APP = 'driver';</script>
