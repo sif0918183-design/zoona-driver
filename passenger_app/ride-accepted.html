@@ -315,6 +315,8 @@ window.trackaRideApi = async function(action, payload = {}) {
         let rideIsInternal = false;
         let driverLocationPollTimer = null;
         let currentRideStatus = '';
+        let rideBroadcastChannel = null;
+        let rideExitScheduled = false;
 
         function isTerminalRideStatus(status) {
             return ['completed', 'cancelled_by_customer', 'cancelled_by_driver', 'cancelled'].includes(status);
@@ -879,6 +881,7 @@ window.trackaRideApi = async function(action, payload = {}) {
         // تحديث حالة الرحلة
         // ==============================================
         function updateStatusUI(status) {
+            if (!status) return;
             const statusDisplay = document.getElementById('status-display');
             const statuses = {
                 'accepted': 'السائق في الطريق إليك',
@@ -894,12 +897,11 @@ window.trackaRideApi = async function(action, payload = {}) {
 
             if (isTerminalRideStatus(status)) {
                 stopDriverLocationTracking();
-            }
-            
-            if (status === 'completed') {
-                setTimeout(() => {
-                    window.location.href = 'index.html';
-                }, 3000);
+                if (!rideExitScheduled) {
+                    rideExitScheduled = true;
+                    const delay = status === 'completed' ? 1200 : 600;
+                    setTimeout(() => exitToApp(`ride_${status}`), delay);
+                }
             }
         }
 
@@ -990,6 +992,7 @@ window.trackaRideApi = async function(action, payload = {}) {
         // الاشتراك في تحديثات الرحلة
         // ==============================================
         function subscribeToRideChanges() {
+            if (rideBroadcastChannel) return;
             console.log('📡 الاشتراك في تحديثات الرحلة:', currentRideId);
             
             const db = supabaseAdmin || tarhalDB;
@@ -1012,6 +1015,18 @@ window.trackaRideApi = async function(action, payload = {}) {
                         startRideStatusPolling();
                     }
                 });
+
+            // Broadcast is independent of table RLS and works with the custom
+            // session token, unlike postgres_changes for the rides table.
+            rideBroadcastChannel = db
+                .channel(`tracka:ride:${currentRideId}`)
+                .on('broadcast', { event: 'change' }, ({ payload }) => {
+                    if (!payload || String(payload.id) !== String(currentRideId)) return;
+                    lastRideRealtimeAt = Date.now();
+                    console.log('⚡ تحديث فوري للرحلة:', payload.status);
+                    updateStatusUI(payload.status);
+                })
+                .subscribe();
         }
 
         // ==============================================

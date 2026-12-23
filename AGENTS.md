@@ -109,3 +109,20 @@ Delivery is per-token FCM, so "it reached some drivers only" is almost always on
   `service_fee_percentage`; do not fall back to a hard-coded 5%.
 - Regression fix:
   `supabase/migrations/202612230002_fix_zero_fee_financial_functions.sql`.
+
+## Realtime status delivery
+`postgres_changes` is not reliable for tables guarded by the custom session
+token: Realtime evaluates RLS as `anon` and does not receive the app's
+`x-session-token` header. Important state changes are therefore pushed through
+public Realtime Broadcast topics by database triggers
+(`supabase/migrations/202612230003_realtime_broadcast_triggers.sql`).
+
+- Ride: `tracka:ride:<ride_id>`, plus `tracka:ride-user:<user_id>`.
+- Travel: `tracka:travel-trip:<trip_id>`,
+  `tracka:travel-request:<request_id>`, plus `tracka:travel-user:<user_id>`.
+- Limousine: `tracka:limo-contract:<contract_id>`,
+  `tracka:limo-request:<request_id>`, plus `tracka:limo-user:<user_id>`.
+- Clients listen with
+  `.on('broadcast', { event: 'change' }, ({ payload }) => ...)`.
+- Keep the existing polling/watchdog fallback; Broadcast is the fast path, not
+  the only path.

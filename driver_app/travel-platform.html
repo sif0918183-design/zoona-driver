@@ -2131,6 +2131,7 @@ async function driverCancelsTrip(tripId, reason) {
 }
 
 let activeTripPollInterval = null;
+let activeTripBroadcastChannels = [];
 
 function closeActiveTripModal() {
     document.getElementById('active-trip-modal').classList.add('hidden');
@@ -2147,6 +2148,10 @@ function closeActiveTripModal() {
         activeTripSubscription.unsubscribe();
         activeTripSubscription = null;
     }
+    activeTripBroadcastChannels.forEach(channel => {
+        try { channel.unsubscribe(); } catch (e) {}
+    });
+    activeTripBroadcastChannels = [];
 }
 
 function setupTripRealtimeListener(tripId) {
@@ -2158,6 +2163,11 @@ function setupTripRealtimeListener(tripId) {
         clearInterval(activeTripPollInterval);
         activeTripPollInterval = null;
     }
+
+    activeTripBroadcastChannels.forEach(channel => {
+        try { channel.unsubscribe(); } catch (e) {}
+    });
+    activeTripBroadcastChannels = [];
 
     const handleUpdate = async (updated) => {
         if (!updated) return;
@@ -2202,6 +2212,23 @@ function setupTripRealtimeListener(tripId) {
             event: 'UPDATE', schema: 'public', table: 'ride_requests', filter: `driver_id=eq.${currentUser.id}`
         }, payload => handleUpdate(payload.new))
         .subscribe();
+
+    const subscribeBroadcast = (topic) => {
+        const channel = travelSupabase
+            .channel(topic)
+            .on('broadcast', { event: 'change' }, ({ payload }) => {
+                if (!payload) return;
+                if (payload.table === 'travel_trips' && String(payload.id) !== String(tripId)) return;
+                if (payload.table === 'ride_requests' && activeTripData?.ride_request_id && String(payload.id) !== String(activeTripData.ride_request_id)) return;
+                handleUpdate({ ...(activeTripData || {}), ...payload });
+            })
+            .subscribe();
+        activeTripBroadcastChannels.push(channel);
+    };
+    subscribeBroadcast(`tracka:travel-trip:${tripId}`);
+    if (activeTripData?.ride_request_id) {
+        subscribeBroadcast(`tracka:travel-request:${activeTripData.ride_request_id}`);
+    }
 
     // High-frequency polling fallback every 3 seconds to ensure instant close on cancellation
     activeTripPollInterval = setInterval(async () => {
