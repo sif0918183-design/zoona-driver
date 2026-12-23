@@ -110,6 +110,9 @@ subscribed to its Realtime changes. Both paths are replaced by one 30 s poll.
 - Polling stops while the tab is hidden and when the ride reaches `completed`
   or a cancelled state.
 - No retry storm: a missing location is retried on the next 30 s tick.
+- Driver writes are capped at one per 30 s in both the online watch and the
+  active-ride page. Dispatch still accepts locations up to two minutes old.
 
 At 300 rides/day and a 15-minute ride, this is about 9,000 row reads/day
-(~270k/month), well below the free-plan egress limit.
+(~270k/month), well below the free-plan egress limit. Capping driver writes
+also removes the previous one-write-per-geolocation-callback load.

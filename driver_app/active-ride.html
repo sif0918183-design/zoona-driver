@@ -631,7 +631,14 @@ window.trackaRideApi = async function(action, payload = {}) {
         }
 
         // إرسال الموقع إلى قاعدة البيانات
+        const DRIVER_LOCATION_WRITE_INTERVAL_MS = 30000;
+        let lastDriverLocationWriteAt = 0;
+
         async function updateDriverLocationDB(position) {
+            const nowMs = Date.now();
+            if (nowMs - lastDriverLocationWriteAt < DRIVER_LOCATION_WRITE_INTERVAL_MS) return;
+            lastDriverLocationWriteAt = nowMs;
+
             const { latitude, longitude } = position.coords;
             const now = new Date().toISOString();
 
@@ -713,7 +720,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                     geoOptions
                 );
 
-                // تحديث دوري كل 15 ثانية كنسخة احتياطية
+                // تحديث دوري كل 30 ثانية كنسخة احتياطية
                 setInterval(() => {
                     navigator.geolocation.getCurrentPosition(
                         (position) => {
@@ -722,7 +729,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                         null,
                         geoOptions
                     );
-                }, 10000);
+                }, 30000);
             }
         }
 

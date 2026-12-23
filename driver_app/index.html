@@ -3514,8 +3514,6 @@ window.trackaRideApi = async function(action, payload = {}) {
             if (!navigator.geolocation || this.locationWatcher) return;
 
             let lastSentAt = 0;
-            let lastLat = null;
-            let lastLng = null;
 
             this.locationWatcher = navigator.geolocation.watchPosition(
                 async (position) => {
@@ -3525,14 +3523,11 @@ window.trackaRideApi = async function(action, payload = {}) {
                     const lng = position.coords.longitude;
                     this.lastPosition = { lat, lng };
                     const nowMs = Date.now();
-                    const moved = lastLat === null
-                        || Math.abs(lat - lastLat) > 0.0001
-                        || Math.abs(lng - lastLng) > 0.0001;
 
-                    if (nowMs - lastSentAt < 10000 && !moved) return;
+                    // Cap database writes at one per 30 seconds; dispatch only
+                    // needs a location fresher than two minutes.
+                    if (nowMs - lastSentAt < 30000) return;
                     lastSentAt = nowMs;
-                    lastLat = lat;
-                    lastLng = lng;
 
                     try {
                         const now = new Date().toISOString();
@@ -3554,7 +3549,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                     }
                 },
                 (error) => console.warn('⚠️ Geolocation watch error:', error),
-                { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 }
+                { enableHighAccuracy: true, maximumAge: 30000, timeout: 30000 }
             );
         }
 
