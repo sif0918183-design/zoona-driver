@@ -256,12 +256,23 @@ window.trackaRideApi = async function(action, payload = {}) {
         // ==============================================
         // ✅ Supabase Configuration
         // ==============================================
-        const sessionToken = localStorage.getItem('session_token') || localStorage.getItem('tarhal_admin_token');
+        function withDriverSessionToken(input, init = {}) {
+            const headers = new Headers(input instanceof Request ? input.headers : undefined);
+            if (init.headers) {
+                new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+            }
+            const token = localStorage.getItem('session_token')
+                || localStorage.getItem('tarhal_session_token')
+                || localStorage.getItem('tarhal_admin_token')
+                || '';
+            if (token) headers.set('x-session-token', token);
+            else headers.delete('x-session-token');
+            return fetch(input, { ...init, headers });
+        }
+
         const tarhalDB = supabase.createClient(window.SB_URL, window.SB_KEY, {
             global: {
-                headers: {
-                    'x-session-token': sessionToken || ''
-                }
+                fetch: withDriverSessionToken
             }
         });
 
@@ -279,6 +290,7 @@ window.trackaRideApi = async function(action, payload = {}) {
         let destinationMarker = null;
         let routeRendered = false;
         let currentRideData = null;
+        let rideBroadcastChannel = null;
 
         // لا نُبقي السائق على صفحة لا تعمل: أي فشل في الحارس يعيده للواجهة الرئيسية
         // مع تنظيف حالة الرحلة وكسر حلقة التوجيه مع الصفحة الرئيسية.
@@ -615,12 +627,23 @@ window.trackaRideApi = async function(action, payload = {}) {
                 btn.textContent = 'إنهاء الرحلة';
                 btn.className = 'btn btn-danger';
             } else if (status === 'completed') {
-                window.location.href = 'index.html';
+                exitToApp('ride_completed');
+            } else if (status === 'cancelled_by_customer' || status === 'cancelled') {
+                showCancellationAlertByPassenger('', status);
+            } else if (status === 'cancelled_by_driver') {
+                exitToApp('ride_cancelled_by_driver');
             }
         }
 
         // إرسال الموقع إلى قاعدة البيانات
+        const DRIVER_LOCATION_WRITE_INTERVAL_MS = 30000;
+        let lastDriverLocationWriteAt = 0;
+
         async function updateDriverLocationDB(position) {
+            const nowMs = Date.now();
+            if (nowMs - lastDriverLocationWriteAt < DRIVER_LOCATION_WRITE_INTERVAL_MS) return;
+            lastDriverLocationWriteAt = nowMs;
+
             const { latitude, longitude } = position.coords;
             const now = new Date().toISOString();
 
@@ -702,7 +725,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                     geoOptions
                 );
 
-                // تحديث دوري كل 15 ثانية كنسخة احتياطية
+                // تحديث دوري كل 30 ثانية كنسخة احتياطية
                 setInterval(() => {
                     navigator.geolocation.getCurrentPosition(
                         (position) => {
@@ -711,7 +734,7 @@ window.trackaRideApi = async function(action, payload = {}) {
                         null,
                         geoOptions
                     );
-                }, 10000);
+                }, 30000);
             }
         }
 
@@ -854,19 +877,25 @@ window.trackaRideApi = async function(action, payload = {}) {
         }
 
         // =====================================================
-        // مراقبة حالة الرحلة بشكل دوري كنسخة احتياطية عن Realtime
+        // حارس احتياطي لحالة الرحلة
+        // Realtime هو المسار الأساسي. هذا الفحص يعمل مرة كل دقيقة
+        // فقط إذا لم تصل أي تحديثات Realtime خلال آخر دقيقتين.
         // =====================================================
         let rideStatusPollTimer = null;
+        let lastRideRealtimeAt = 0;
         function startRideStatusPolling() {
             if (rideStatusPollTimer) return;
             rideStatusPollTimer = setInterval(async () => {
-                if (!currentRideId) return;
+                if (!currentRideId || document.hidden) return;
+                if (Date.now() - lastRideRealtimeAt < 2 * 60 * 1000) return;
                 if (document.getElementById('cancellation-alert-overlay')) return;
                 try {
-                    const { ride: data } = await window.trackaRideApi('get_ride_status', { rideId: currentRideId });
-                    if (!data) return;
-                    const newStatus = data.status;
-                    const reason = data.cancellation_reason || '';
+                    const { data, error } = await tarhalDB.rpc('get_my_ride_status', { p_ride_id: currentRideId });
+                    if (error) throw error;
+                    const dataRide = data && data.ride;
+                    if (!dataRide) return;
+                    const newStatus = dataRide.status;
+                    const reason = dataRide.cancellation_reason || '';
                     const isPassengerCancel =
                         newStatus === 'cancelled_by_customer' ||
                         (newStatus === 'completed' && reason && reason.includes('الاستلام'));
@@ -879,9 +908,37 @@ window.trackaRideApi = async function(action, payload = {}) {
                         rideStatusPollTimer = null;
                     }
                 } catch (e) {
-                    console.warn('⚠️ خطأ في polling حالة الرحلة:', e);
+                    console.warn('⚠️ خطأ في الحارس الاحتياطي لحالة الرحلة:', e);
                 }
-            }, 8000);
+            }, 60000);
+        }
+
+        function handleRideStatusChange(newStatus, reason = '') {
+            if (!newStatus) return;
+            lastRideRealtimeAt = Date.now();
+            const oldStatus = currentStatus;
+            console.log(`🔄 تحديث الحالة: ${oldStatus} -> ${newStatus}`);
+            console.log('📝 السبب:', reason);
+
+            // إلغاء الراكب: حالة صريحة أو completed مع سبب قرب نقطة الاستلام
+            const isPassengerCancel =
+                newStatus === 'cancelled_by_customer' ||
+                (newStatus === 'completed' && reason && reason.includes('الاستلام'));
+
+            if (isPassengerCancel) {
+                console.log('🚨 تم اكتشاف إلغاء من طرف الراكب!');
+                showCancellationAlertByPassenger(reason, newStatus);
+                return;
+            }
+
+            if (newStatus === 'cancelled_by_driver' || newStatus === 'cancelled') {
+                exitToApp(`ride_${newStatus}`);
+                return;
+            }
+
+            if (newStatus !== oldStatus) {
+                updateUIStatus(newStatus);
+            }
         }
 
         // الاستماع للتحديثات المباشرة على الرحلة
@@ -897,37 +954,32 @@ window.trackaRideApi = async function(action, payload = {}) {
                     table: 'rides',
                     filter: `id=eq.${currentRideId}`
                 }, (payload) => {
-                    const newStatus = payload.new.status;
-                    const oldStatus = currentStatus;
-                    const reason = payload.new.cancellation_reason || '';
-
-                    console.log(`🔄 تحديث الحالة: ${oldStatus} -> ${newStatus}`);
-                    console.log('📝 السبب:', reason);
-
-                    // كشف إلغاء الراكب: حالة صريحة أو completed مع سبب قرب نقطة الاستلام
-                    const isPassengerCancel =
-                        newStatus === 'cancelled_by_customer' ||
-                        (newStatus === 'completed' && reason && reason.includes('الاستلام'));
-
-                    if (isPassengerCancel) {
-                        console.log('🚨 تم اكتشاف إلغاء من طرف الراكب عبر Realtime!');
-                        showCancellationAlertByPassenger(reason, newStatus);
-                        return;
-                    }
-
-                    if (newStatus !== oldStatus) {
-                        updateUIStatus(newStatus);
-                    }
+                    handleRideStatusChange(payload.new.status, payload.new.cancellation_reason || '');
                 })
                 .subscribe((status) => {
                     console.log('📡 حالة Realtime:', status);
-                    if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                    if (status === 'SUBSCRIBED') {
+                        lastRideRealtimeAt = Date.now();
+                    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
                         console.warn('⚠️ Realtime غير متوفر، تفعيل النسخة الاحتياطية');
                         startRideStatusPolling();
                     }
                 });
-            
-            // بدء polling كطبقة احتياطية إضافية
+
+            // Broadcast يعمل مع رمز الجلسة المخصص ولا يعتمد على RLS للجدول
+            if (rideBroadcastChannel) {
+                try { rideBroadcastChannel.unsubscribe(); } catch (e) {}
+                rideBroadcastChannel = null;
+            }
+            rideBroadcastChannel = tarhalDB
+                .channel(`tracka:ride:${currentRideId}`)
+                .on('broadcast', { event: 'change' }, ({ payload }) => {
+                    if (!payload || String(payload.id) !== String(currentRideId)) return;
+                    handleRideStatusChange(payload.status, payload.cancellation_reason || '');
+                })
+                .subscribe();
+
+            // الحارس الاحتياطي يعمل فقط عند غياب تحديثات Realtime
             startRideStatusPolling();
 
             // BroadcastChannel - للإشعار الفوري على نفس الجهاز فقط

@@ -8,6 +8,9 @@
   const $ = id => document.getElementById(id);
   const user = (() => { try { return JSON.parse(localStorage.getItem(role === 'passenger' ? 'tarhal_customer' : 'tarhal_driver') || 'null'); } catch { return null; } })();
   const token = localStorage.getItem('session_token') || '';
+  let realtimeClient = null;
+  let realtimeChannel = null;
+  let realtimeRefreshTimer = null;
   let config = { cities: [], categories: [], pricing: [] };
   let requests = [], acceptances = [], drivers = [], contracts = [], acceptedRequests = [];
   const requestedSection = new URLSearchParams(location.search).get('section');
@@ -550,6 +553,32 @@
     processExpiredFunding().catch(()=>{fundingExpiryProcessing=false;});
   }
 
+  function initRealtime() {
+    if (!window.supabase || !window.SB_URL || !window.SB_KEY || !user?.id) return;
+    realtimeClient = window.supabase.createClient(window.SB_URL, window.SB_KEY);
+    realtimeChannel = realtimeClient
+      .channel(`tracka:limo-user:${user.id}`)
+      .on('broadcast', { event: 'change' }, ({ payload }) => {
+        if (!payload) return;
+        clearTimeout(realtimeRefreshTimer);
+        realtimeRefreshTimer = setTimeout(async () => {
+          try {
+            await loadActiveContract();
+            await loadNotifications();
+            if (role === 'driver') await loadDriverFunding();
+            sectionLoaded[activeSection] = false;
+            await loadSection(activeSection, true);
+          } catch (e) {
+            console.warn('limousine realtime refresh failed:', e);
+          }
+        }, 300);
+      })
+      .subscribe();
+    window.addEventListener('pagehide', () => {
+      try { realtimeChannel?.unsubscribe(); } catch (e) {}
+    });
+  }
+
   async function loadSection(section, force=false) {
     if(sectionLoaded[section] && !force) return;
     if(role==='passenger' && section==='requests') await passengerRequests();
@@ -599,6 +628,7 @@
     ['city','category','days'].forEach(id=>$(id).addEventListener('change',updateEstimate));
   }
   if(requireLogin()){
+    initRealtime();
     if(role==='passenger') setProfile(user.full_name || user.name || 'الراكب');
     Promise.all([
       loadNotifications(),

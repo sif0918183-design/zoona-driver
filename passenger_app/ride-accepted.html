@@ -308,10 +308,35 @@ window.trackaRideApi = async function(action, payload = {}) {
         let directionsService = null;
         let directionsRenderer = null;
         let routeRendered = false;
-        let driverLocationChannel = null;
-        let pollingInterval = null;
+        let rideStatusPollInterval = null;
+        let lastRideRealtimeAt = 0;
         let driverLocationBroadcastChannel = null;
         let supabaseAdmin = null;
+        let rideIsInternal = false;
+        let driverLocationPollTimer = null;
+        let currentRideStatus = '';
+        let rideBroadcastChannel = null;
+        let rideExitScheduled = false;
+
+        function isTerminalRideStatus(status) {
+            return ['completed', 'cancelled_by_customer', 'cancelled_by_driver', 'cancelled'].includes(status);
+        }
+
+        function isInternalRide(ride) {
+            if (!ride) return false;
+            if (ride.is_travel === true || ride.is_limousine === true) return false;
+            if (ride.travel_trip_id || ride.travel_request_id || ride.limousine_contract_id) return false;
+
+            const marker = String(
+                ride.ride_type || ride.trip_type || ride.service_type || ride.type || ''
+            ).toLowerCase();
+            if (['travel', 'trip', 'limousine', 'limo', 'سفرية', 'ليموزين'].includes(marker)) return false;
+
+            const category = String(ride.vehicle_category || '').toLowerCase();
+            if (['travel', 'limousine', 'limo', 'سفرية', 'ليموزين'].includes(category)) return false;
+
+            return true;
+        }
 
         // ==============================================
         // تهيئة Supabase Admin بالمفتاح لتجاوز RLS
@@ -352,23 +377,32 @@ window.trackaRideApi = async function(action, payload = {}) {
         }
 
         // ==============================================
-        // استطلاع حالة الرحلة بشكل دوري عالي التردد
+        // حارس احتياطي لحالة الرحلة
+        // Realtime هو المسار الأساسي. هذا الفحص يعمل مرة كل دقيقة
+        // فقط إذا لم تصل أي تحديثات Realtime خلال آخر دقيقتين.
         // ==============================================
         function startRideStatusPolling() {
-            console.log('🔄 بدء الاستطلاع الدوري عالي التردد لحالة الرحلة...');
-            setInterval(async () => {
-                if (!currentRideId) return;
+            if (rideStatusPollInterval) return;
+            console.log('🛡️ بدء الحارس الاحتياطي لحالة الرحلة...');
+            rideStatusPollInterval = setInterval(async () => {
+                if (!currentRideId || document.hidden) return;
+                if (Date.now() - lastRideRealtimeAt < 2 * 60 * 1000) return;
                 try {
-                    const db = supabaseAdmin || tarhalDB;
-                    const { ride: data } = await window.trackaRideApi('get_ride_status', { rideId: currentRideId });
-                    if (data && data.status) {
-                        console.log('🔄 استطلاع حالة الرحلة الدوري:', data.status);
-                        updateStatusUI(data.status);
+                    const { data, error } = await tarhalDB.rpc('get_my_ride_status', { p_ride_id: currentRideId });
+                    if (error) throw error;
+                    const dataRide = data && data.ride;
+                    if (dataRide && dataRide.status) {
+                        console.log('🛡️ فحص احتياطي لحالة الرحلة:', dataRide.status);
+                        updateStatusUI(dataRide.status);
+                        if (['completed', 'cancelled_by_customer', 'cancelled_by_driver', 'cancelled'].includes(dataRide.status)) {
+                            clearInterval(rideStatusPollInterval);
+                            rideStatusPollInterval = null;
+                        }
                     }
                 } catch (e) {
-                    console.warn('⚠️ خطأ في استطلاع حالة الرحلة الدوري:', e);
+                    console.warn('⚠️ خطأ في الحارس الاحتياطي لحالة الرحلة:', e);
                 }
-            }, 3000);
+            }, 60000);
         }
 
         // ==============================================
@@ -538,45 +572,38 @@ window.trackaRideApi = async function(action, payload = {}) {
         };
 
         // ==============================================
-        // بدء استطلاع موقع السائق بشكل مستمر
+        // قراءة موقع السائق كل 30 ثانية للرحلات الداخلية فقط
         // ==============================================
-        function startDriverLocationPolling() {
-            console.log('🔄 بدء استطلاع موقع السائق...');
-            
-            const pollInterval = setInterval(async () => {
-                if (!currentDriverId) return;
-                
-                try {
-                    const db = supabaseAdmin || tarhalDB;
-                    const { data, error } = await db
-                        .from('driver_locations')
-                        .select('lat, lng, updated_at')
-                        .eq('driver_id', currentDriverId)
-                        .order('updated_at', { ascending: false })
-                        .limit(1)
-                        .maybeSingle();
-                    
-                    if (data && data.lat && data.lng) {
-                        console.log('📍 تم جلب موقع السائق:', data);
-                        updateDriverMarker({
-                            lat: parseFloat(data.lat),
-                            lng: parseFloat(data.lng)
-                        });
-                        
-                        clearInterval(pollInterval);
-                        subscribeToDriverLocation();
-                    }
-                } catch (e) {
-                    console.warn('⚠️ خطأ في استطلاع موقع السائق:', e);
-                }
-            }, 3000);
-            
-            setTimeout(() => {
-                clearInterval(pollInterval);
-                if (currentDriverId) {
-                    subscribeToDriverLocation();
-                }
+        function stopDriverLocationTracking() {
+            if (driverLocationPollTimer) {
+                clearInterval(driverLocationPollTimer);
+                driverLocationPollTimer = null;
+            }
+        }
+
+        function startDriverLocationTracking() {
+            if (!rideIsInternal || !currentDriverId || isTerminalRideStatus(currentRideStatus)) return;
+            if (driverLocationPollTimer) return;
+
+            console.log('🔄 قراءة موقع السائق كل 30 ثانية (رحلة داخلية)');
+            fetchDriverCurrentLocation();
+            driverLocationPollTimer = setInterval(() => {
+                if (!rideIsInternal || !currentDriverId || document.hidden) return;
+                fetchDriverCurrentLocation();
             }, 30000);
+        }
+
+        function startDriverLocationPolling() {
+            startDriverLocationTracking();
+        }
+
+        function setTrackingDriver(driverId) {
+            if (!rideIsInternal || !driverId) return;
+            if (String(currentDriverId || '') !== String(driverId)) {
+                currentDriverId = driverId;
+                stopDriverLocationTracking();
+            }
+            startDriverLocationTracking();
         }
 
         // ==============================================
@@ -593,22 +620,24 @@ window.trackaRideApi = async function(action, payload = {}) {
                 if (ride) {
                     console.log('✅ تم جلب الرحلة مع السائق:', ride);
                     markRideLoaded();
-                    
+
+                    rideIsInternal = isInternalRide(ride);
+                    if (!rideIsInternal) {
+                        console.log('⏸️ رحلة سفرية/ليموزين: إيقاف قراءة موقع السائق');
+                        stopDriverLocationTracking();
+                    }
+
                     const driverData = ride.driver || null;
-                    
+
                     updateUI(ride, driverData);
-                    
+
                     subscribeToRideChanges();
-                    
-                    if (ride.driver_id) {
-                        currentDriverId = ride.driver_id;
-                        console.log('👤 تم تعيين معرف السائق:', currentDriverId);
-                        fetchDriverCurrentLocation();
-                        subscribeToDriverLocation();
+
+                    if (rideIsInternal && ride.driver_id) {
                         setupDriverLocationBroadcastChannel();
                     }
                 }
-                
+
             } catch (error) {
                 console.error('❌ خطأ نهائي في جلب الرحلة:', error);
                 hideLoadingOverlay();
@@ -656,95 +685,29 @@ window.trackaRideApi = async function(action, payload = {}) {
         // ==============================================
         // جلب الموقع الحالي للسائق من أعمدة lat, lng
         // ==============================================
-        async function fetchDriverCurrentLocation(retryCount = 0) {
-            if (!currentDriverId) {
-                if (retryCount < 5) {
-                    console.log(`⏳ انتظار معرف السائق، محاولة ${retryCount + 1}/5`);
-                    setTimeout(() => fetchDriverCurrentLocation(retryCount + 1), 2000);
-                }
-                return;
-            }
-            
+        async function fetchDriverCurrentLocation() {
+            if (!rideIsInternal || !currentDriverId || isTerminalRideStatus(currentRideStatus)) return;
+
             try {
-                console.log('🔍 جلب آخر موقع للسائق:', currentDriverId);
-                
                 const db = supabaseAdmin || tarhalDB;
                 const { data, error } = await db
                     .from('driver_locations')
-                    .select('lat, lng, updated_at')
+                    .select('lat, lng')
                     .eq('driver_id', currentDriverId)
                     .order('updated_at', { ascending: false })
                     .limit(1)
                     .maybeSingle();
-                
-                if (error) {
-                    console.error('❌ خطأ في جلب موقع السائق:', error);
-                    if (retryCount < 3) {
-                        setTimeout(() => fetchDriverCurrentLocation(retryCount + 1), 3000);
-                    }
-                    return;
-                }
-                
+
+                if (error) throw error;
                 if (data && data.lat && data.lng) {
-                    console.log('✅ تم العثور على موقع السائق:', data);
                     updateDriverMarker({
                         lat: parseFloat(data.lat),
                         lng: parseFloat(data.lng)
                     });
-                    
-                    if (pollingInterval) {
-                        clearInterval(pollingInterval);
-                        pollingInterval = null;
-                    }
-                } else {
-                    console.log('⚠️ لا يوجد موقع مسجل للسائق بعد');
-                    
-                    if (retryCount < 10) {
-                        console.log(`⏳ إعادة المحاولة خلال 3 ثواني... (${retryCount + 1}/10)`);
-                        setTimeout(() => fetchDriverCurrentLocation(retryCount + 1), 3000);
-                    } else {
-                        startPollingFallback();
-                    }
                 }
             } catch (e) {
-                console.error('❌ استثناء في جلب موقع السائق:', e);
-                if (retryCount < 3) {
-                    setTimeout(() => fetchDriverCurrentLocation(retryCount + 1), 3000);
-                }
+                console.warn('⚠️ خطأ في قراءة موقع السائق:', e);
             }
-        }
-
-        // ==============================================
-        // خطة بديلة: استطلاع دوري مستمر (بفاصل 4 ثوانٍ)
-        // ==============================================
-        function startPollingFallback() {
-            if (pollingInterval) clearInterval(pollingInterval);
-            
-            console.log('🔄 بدء الاستطلاع الدوري المستمر (كل 4 ثوانٍ)');
-            
-            pollingInterval = setInterval(async () => {
-                if (!currentDriverId) return;
-                
-                try {
-                    const db = supabaseAdmin || tarhalDB;
-                    const { data, error } = await db
-                        .from('driver_locations')
-                        .select('lat, lng')
-                        .eq('driver_id', currentDriverId)
-                        .order('updated_at', { ascending: false })
-                        .limit(1)
-                        .maybeSingle();
-                    
-                    if (data && data.lat && data.lng) {
-                        updateDriverMarker({
-                            lat: parseFloat(data.lat),
-                            lng: parseFloat(data.lng)
-                        });
-                    }
-                } catch (e) {
-                    console.warn('⚠️ خطأ في الاستطلاع الدوري:', e);
-                }
-            }, 4000);
         }
 
         // ==============================================
@@ -752,6 +715,9 @@ window.trackaRideApi = async function(action, payload = {}) {
         // ==============================================
         function updateUI(ride, driver = null) {
             console.log('🔄 تحديث واجهة المستخدم');
+
+            rideIsInternal = isInternalRide(ride);
+            if (!rideIsInternal) stopDriverLocationTracking();
             
             document.getElementById('loadingOverlay').style.display = 'none';
             
@@ -794,28 +760,14 @@ window.trackaRideApi = async function(action, payload = {}) {
                 }
                 
                 if (driver.id) {
-                    currentDriverId = driver.id;
-                    console.log('👤 تم تعيين معرف السائق:', currentDriverId);
-                    
-                    if (driverLocationChannel) {
-                        tarhalDB.removeChannel(driverLocationChannel);
-                        driverLocationChannel = null;
-                    }
-                    
-                    fetchDriverCurrentLocation();
-                    subscribeToDriverLocation();
+                    console.log('👤 تم تعيين معرف السائق:', driver.id);
+                    setTrackingDriver(driver.id);
+                } else if (ride.driver_id) {
+                    setTrackingDriver(ride.driver_id);
                 }
             } else if (ride.driver_id) {
-                currentDriverId = ride.driver_id;
-                console.log('👤 تم تعيين معرف السائق من الرحلة:', currentDriverId);
-                
-                if (driverLocationChannel) {
-                    tarhalDB.removeChannel(driverLocationChannel);
-                    driverLocationChannel = null;
-                }
-                
-                fetchDriverCurrentLocation();
-                subscribeToDriverLocation();
+                console.log('👤 تم تعيين معرف السائق من الرحلة:', ride.driver_id);
+                setTrackingDriver(ride.driver_id);
             } else if (ride.driver_name) {
                 document.getElementById('driver-name').textContent = ride.driver_name || 'سائق تراكا';
                 document.getElementById('driver-avatar').textContent = (ride.driver_name || 'ز').charAt(0);
@@ -929,6 +881,7 @@ window.trackaRideApi = async function(action, payload = {}) {
         // تحديث حالة الرحلة
         // ==============================================
         function updateStatusUI(status) {
+            if (!status) return;
             const statusDisplay = document.getElementById('status-display');
             const statuses = {
                 'accepted': 'السائق في الطريق إليك',
@@ -939,12 +892,16 @@ window.trackaRideApi = async function(action, payload = {}) {
                 'cancelled_by_driver': 'تم إلغاء الرحلة من قبل السائق'
             };
             
+            currentRideStatus = status;
             statusDisplay.innerHTML = `<span class="pulse"></span> ${statuses[status] || 'جاري التحديث...'}`;
-            
-            if (status === 'completed') {
-                setTimeout(() => {
-                    window.location.href = 'index.html';
-                }, 3000);
+
+            if (isTerminalRideStatus(status)) {
+                stopDriverLocationTracking();
+                if (!rideExitScheduled) {
+                    rideExitScheduled = true;
+                    const delay = status === 'completed' ? 1200 : 600;
+                    setTimeout(() => exitToApp(`ride_${status}`), delay);
+                }
             }
         }
 
@@ -1032,56 +989,10 @@ window.trackaRideApi = async function(action, payload = {}) {
         }
 
         // ==============================================
-        // الاشتراك في تحديثات موقع السائق
-        // ==============================================
-        function subscribeToDriverLocation() {
-            if (!currentDriverId) {
-                console.log('⏳ لا يوجد معرف سائق بعد');
-                return;
-            }
-            
-            console.log('📡 الاشتراك في تحديثات موقع السائق:', currentDriverId);
-            
-            const db = supabaseAdmin || tarhalDB;
-            if (driverLocationChannel) {
-                db.removeChannel(driverLocationChannel);
-            }
-            
-            const filterString = `driver_id=eq.${currentDriverId}`;
-            console.log('🔍 فلتر الاشتراك:', filterString);
-            
-            driverLocationChannel = db
-                .channel(`driver-loc-${currentDriverId}`)
-                .on('postgres_changes', {
-                    event: '*',
-                    schema: 'public',
-                    table: 'driver_locations',
-                    filter: filterString
-                }, (payload) => {
-                    console.log('📍 تحديث موقع السائق فوري:', payload.new);
-                    if (payload.new && payload.new.lat && payload.new.lng) {
-                        updateDriverMarker({
-                            lat: payload.new.lat,
-                            lng: payload.new.lng
-                        });
-                    }
-                })
-                .subscribe((status) => {
-                    console.log('📡 حالة الاشتراك:', status);
-                    if (status === 'SUBSCRIBED') {
-                        console.log('✅ تم الاشتراك بنجاح في تحديثات موقع السائق');
-                        fetchDriverCurrentLocation();
-                    } else if (status === 'CHANNEL_ERROR') {
-                        console.error('❌ فشل الاشتراك - خطأ في القناة');
-                        startPollingFallback();
-                    }
-                });
-        }
-
-        // ==============================================
         // الاشتراك في تحديثات الرحلة
         // ==============================================
         function subscribeToRideChanges() {
+            if (rideBroadcastChannel) return;
             console.log('📡 الاشتراك في تحديثات الرحلة:', currentRideId);
             
             const db = supabaseAdmin || tarhalDB;
@@ -1094,7 +1005,26 @@ window.trackaRideApi = async function(action, payload = {}) {
                     filter: `id=eq.${currentRideId}`
                 }, (payload) => {
                     console.log('🔄 تحديث الرحلة:', payload.new.status);
+                    lastRideRealtimeAt = Date.now();
                     updateStatusUI(payload.new.status);
+                })
+                .subscribe((status) => {
+                    if (status === 'SUBSCRIBED') {
+                        lastRideRealtimeAt = Date.now();
+                    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                        startRideStatusPolling();
+                    }
+                });
+
+            // Broadcast is independent of table RLS and works with the custom
+            // session token, unlike postgres_changes for the rides table.
+            rideBroadcastChannel = db
+                .channel(`tracka:ride:${currentRideId}`)
+                .on('broadcast', { event: 'change' }, ({ payload }) => {
+                    if (!payload || String(payload.id) !== String(currentRideId)) return;
+                    lastRideRealtimeAt = Date.now();
+                    console.log('⚡ تحديث فوري للرحلة:', payload.status);
+                    updateStatusUI(payload.status);
                 })
                 .subscribe();
         }
